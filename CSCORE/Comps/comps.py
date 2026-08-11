@@ -1002,7 +1002,7 @@ class CompsAnalysis:
                     ),
                 )
                 for sheet_name in self.Workbook.sheetnames
-                if sheet_name not in ["Historical_prices", "error", "Comments", "Dashboard", "__FDSCACHE__"]
+                if sheet_name in self.Meta_df.index
             ]
             companies_time = time.time()
         # Otherwise, get the comps data from the provided dataframes
