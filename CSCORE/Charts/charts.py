@@ -546,6 +546,7 @@ def plot_stat_df(
     statistic: Literal["vol", "beta"] = "vol",
     outliers_removal: str = "3 Std Dev Outliers",
     height: int = 800,
+    width: int = 1200,
     return_buffer: bool = True,
     show_fig: bool = False,
     return_fig: bool = False
@@ -677,6 +678,7 @@ def plot_stat_df(
     # Update layout
     fig.update_layout(
         height=height,  # Increase height to accommodate both plots
+        width=width,
         showlegend=True,
         barmode="group",
         yaxis=dict(title="Returns", tickformat=".1%"),  # Add dollar sign to price values

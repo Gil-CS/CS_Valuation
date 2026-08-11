@@ -294,6 +294,7 @@ class HistoricalStatistic:
         self,
         return_buffer: bool = False,
         height: int = 800,
+        width: int = 1200,
         show_fig: bool = True,
         outliers_removal: str = "3 Std Dev Outliers",
         return_fig: bool = True,
@@ -304,6 +305,7 @@ class HistoricalStatistic:
         Args:
             return_buffer (bool, optional): Whether to return the buffer. Defaults to False.
             height (int, optional): The height of the plot. Defaults to 800.
+            width (int, optional): The width of the plot. Defaults to 1200.
             show_fig (bool, optional): Whether to show the figure. Defaults to True.
             outliers_removal (str, optional): The outliers removal. Defaults to "3 Std Dev Outliers".
             return_fig (bool, optional): Whether to return the figure. Defaults to True.
@@ -317,6 +319,7 @@ class HistoricalStatistic:
             tax_rate=self.Tax_rate,
             return_buffer=return_buffer,
             height=height,
+            width=width,
             show_fig=show_fig,
             return_fig=return_fig,
         )

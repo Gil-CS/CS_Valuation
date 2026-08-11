@@ -7,10 +7,41 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QFrame, QScrollArea, QFileDialog, QMessageBox,
     QTabWidget, QComboBox, QCheckBox, QTableWidget, QTableWidgetItem,
-    QRadioButton, QButtonGroup, QHeaderView, QDateEdit
+    QRadioButton, QButtonGroup, QHeaderView, QDateEdit, QSizePolicy
 )
 from PySide6.QtCore import Qt, Signal, QThread, QDate
 from PySide6.QtGui import QPixmap, QImage
+
+class ResizableImageLabel(QLabel):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.original_pixmap = None
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Expanding
+        )
+        
+    def setPixmap(self, pixmap):
+        self.original_pixmap = pixmap
+        self.update_pixmap()
+        
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.update_pixmap()
+        
+    def update_pixmap(self):
+        if self.original_pixmap and not self.original_pixmap.isNull():
+            w = self.width()
+            h = self.height()
+            w = max(50, w - 24)
+            h = max(50, h - 24)
+            scaled = self.original_pixmap.scaled(
+                w, h,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation
+            )
+            super().setPixmap(scaled)
 
 from CSCORE.Comps.comps import CompsAnalysis, Company, CompsStatistic
 
@@ -767,9 +798,9 @@ class CompsAnalysisPage(QWidget):
         chart_title.setStyleSheet("font-weight: bold; color: #334155;")
         chart_lay.addWidget(chart_title)
 
-        self.chart_lbl = QLabel()
+        self.chart_lbl = ResizableImageLabel()
         self.chart_lbl.setStyleSheet("border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff; padding: 10px;")
-        self.chart_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.chart_lbl.setMinimumSize(600, 450)
         self.refresh_chart(stat_obj)
         chart_lay.addWidget(self.chart_lbl)
 
@@ -804,9 +835,7 @@ class CompsAnalysisPage(QWidget):
                 img_data = img_buf.getvalue()
                 qimg = QImage.fromData(img_data)
                 pixmap = QPixmap.fromImage(qimg)
-                # Scale to fit nicely
-                scaled_pixmap = pixmap.scaled(1100, 620, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-                self.chart_lbl.setPixmap(scaled_pixmap)
+                self.chart_lbl.setPixmap(pixmap)
         except Exception as e:
             self.chart_lbl.setText(f"Error rendering chart: {str(e)}")
 
@@ -976,9 +1005,9 @@ class CompsAnalysisPage(QWidget):
         chart_title.setStyleSheet("font-weight: bold; color: #334155;")
         chart_lay.addWidget(chart_title)
 
-        hist_chart_lbl = QLabel()
+        hist_chart_lbl = ResizableImageLabel()
         hist_chart_lbl.setStyleSheet("border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff; padding: 10px;")
-        hist_chart_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hist_chart_lbl.setMinimumSize(600, 500)
         
         try:
             # We fetch using plot_stat_df(return_buffer=True)
@@ -988,14 +1017,14 @@ class CompsAnalysisPage(QWidget):
                 return_fig=False,
                 show_fig=False,
                 outliers_removal=self.param_outliers[self.selected_stat],
-                height=1000
+                height=900,
+                width=1500
             )
             if img_buf:
                 img_data = img_buf.getvalue()
                 qimg = QImage.fromData(img_data)
                 pixmap = QPixmap.fromImage(qimg)
-                scaled_pixmap = pixmap.scaled(1200, 800, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-                hist_chart_lbl.setPixmap(scaled_pixmap)
+                hist_chart_lbl.setPixmap(pixmap)
         except Exception as e:
             hist_chart_lbl.setText(f"Error rendering historical chart: {str(e)}")
 
