@@ -1,122 +1,129 @@
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QFont
+from PySide6.QtWidgets import (
+    QFrame, QGridLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget,
+)
+
 
 class HomePage(QWidget):
-    # Custom signal to trigger page transition in the main window
     navigate_to_search = Signal()
+    navigate_to_market = Signal()
+    navigate_to_comps = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.init_ui()
+        self.setObjectName("ValuationHome")
+        self.setStyleSheet("""
+            #ValuationHome, #HomeScroll, #HomeCanvas { background: #f1f5f9; border: none; }
+            #HomeHero { background: #142642; border-radius: 18px; }
+            #HomeBrand { color: #a9caff; font-size: 14px; font-weight: 700; }
+            #HomeTitle { color: white; font-size: 36px; font-weight: 700; }
+            #HomeIntro { color: #d4e2f5; font-size: 16px; }
+            #HomeCard { background: white; border: 1px solid #dbe4ef; border-radius: 14px; }
+            #HomeCardTitle { color: #142642; font-size: 21px; font-weight: 700; }
+            #HomeCardDescription { color: #475569; font-size: 15px; }
+            #HomeLaunch {
+                background: #eaf1ff; color: #174699; border: 2px solid transparent;
+                border-radius: 8px; padding: 9px 12px; font-size: 14px; font-weight: 700;
+            }
+            #HomeLaunch:hover { background: #dbe9ff; }
+            #HomeLaunch[primary="true"] { background: #1d4ed8; color: white; }
+            #HomeLaunch[primary="true"]:hover { background: #1e40af; }
+            #HomeLaunch:focus { border-color: #334155; }
+        """)
 
-    def init_ui(self):
-        # Set up page layout
+        scroll = QScrollArea()
+        scroll.setObjectName("HomeScroll")
+        scroll.setWidgetResizable(True)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(40, 40, 40, 40)
-        layout.setSpacing(24)
-        layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(scroll)
 
-        # Header section
-        header_layout = QVBoxLayout()
-        header_layout.setSpacing(8)
+        canvas = QWidget()
+        canvas.setObjectName("HomeCanvas")
+        scroll.setWidget(canvas)
+        canvas_layout = QVBoxLayout(canvas)
+        canvas_layout.setContentsMargins(24, 36, 24, 36)
 
-        welcome_lbl = QLabel("ClearStructure Ltd")
-        welcome_lbl.setObjectName("PageSubtitle")
-        welcome_lbl.setStyleSheet("text-transform: uppercase; letter-spacing: 1.5px; font-weight: bold; color: #2563eb;")
-        header_layout.addWidget(welcome_lbl)
+        content = QWidget()
+        content.setMaximumWidth(1100)
+        canvas_layout.addWidget(content)
+        canvas_layout.setAlignment(content, Qt.AlignmentFlag.AlignHCenter)
+        canvas_layout.addStretch()
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(0, 0, 0, 0)
+        content_layout.setSpacing(22)
 
-        title_lbl = QLabel("Valuation Assistant Platform")
-        title_lbl.setObjectName("PageTitle")
-        title_lbl.setStyleSheet("font-size: 32px; font-weight: 800; color: #0f172a;")
-        header_layout.addWidget(title_lbl)
+        hero = QFrame()
+        hero.setObjectName("HomeHero")
+        hero_layout = QVBoxLayout(hero)
+        hero_layout.setContentsMargins(32, 30, 32, 32)
+        hero_layout.setSpacing(10)
+        hero_layout.addWidget(self.label("ClearStructure Ltd", "HomeBrand"))
+        hero_layout.addWidget(self.label("Valuation Assistant", "HomeTitle"))
+        hero_layout.addWidget(self.label(
+            "Research companies and markets, then estimate beta and volatility from public peers.",
+            "HomeIntro",
+        ))
+        content_layout.addWidget(hero)
 
-        desc_lbl = QLabel("Internal workflow tool for desktop automated research, valuation support, and data aggregation.")
-        desc_lbl.setObjectName("PageSubtitle")
-        desc_lbl.setWordWrap(True)
-        header_layout.addWidget(desc_lbl)
+        self.tools_layout = QGridLayout()
+        self.tools_layout.setSpacing(16)
+        content_layout.addLayout(self.tools_layout)
+        self.cards = [
+            self.tool_card(
+                "Company Search",
+                "Build a sourced profile of a company, its products, and recent activity.",
+                "Open Company Search", self.navigate_to_search, primary=True,
+            ),
+            self.tool_card(
+                "Market Search",
+                "Research market size, growth, and trends, and identify potential public peers.",
+                "Open Market Search", self.navigate_to_market,
+            ),
+            self.tool_card(
+                "Comps Analysis",
+                "Compare public peers and export historical beta or volatility to Excel.",
+                "Open Comps Analysis", self.navigate_to_comps,
+            ),
+        ]
+        self.columns = 0
+        self.arrange_cards()
 
-        layout.addLayout(header_layout)
+    @staticmethod
+    def label(text, object_name):
+        label = QLabel(text)
+        label.setObjectName(object_name)
+        label.setWordWrap(True)
+        return label
 
-        # Spacer line
-        line = QFrame()
-        line.setFrameShape(QFrame.Shape.HLine)
-        line.setStyleSheet("background-color: #e2e8f0; max-height: 1px; border: none;")
-        layout.addWidget(line)
+    def tool_card(self, title, description, action, signal, primary=False):
+        card = QFrame()
+        card.setObjectName("HomeCard")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(22, 22, 22, 22)
+        layout.setSpacing(12)
+        layout.addWidget(self.label(title, "HomeCardTitle"))
+        layout.addWidget(self.label(description, "HomeCardDescription"))
+        layout.addStretch()
+        button = QPushButton(action)
+        button.setObjectName("HomeLaunch")
+        button.setProperty("primary", primary)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.clicked.connect(signal.emit)
+        layout.addWidget(button)
+        return card
 
-        # Main Info Cards (Workflow layout)
-        cards_layout = QHBoxLayout()
-        cards_layout.setSpacing(20)
+    def arrange_cards(self):
+        columns = 3 if self.width() >= 820 else 1
+        if columns == self.columns:
+            return
+        for index, card in enumerate(self.cards):
+            self.tools_layout.removeWidget(card)
+            self.tools_layout.addWidget(card, index // columns, index % columns)
+        for column in range(len(self.cards)):
+            self.tools_layout.setColumnStretch(column, int(column < columns))
+        self.columns = columns
 
-        # Card 1: Company Search
-        card1 = QFrame()
-        card1.setObjectName("ResultHeaderCard")
-        card1_layout = QVBoxLayout(card1)
-        card1_layout.setSpacing(12)
-        card1_layout.setContentsMargins(20, 20, 20, 20)
-
-        num1_lbl = QLabel("01")
-        num1_lbl.setStyleSheet("font-size: 24px; font-weight: bold; color: #2563eb;")
-        card1_layout.addWidget(num1_lbl)
-
-        c1_title = QLabel("Company Deep Search")
-        c1_title.setStyleSheet("font-size: 18px; font-weight: bold; color: #0f172a;")
-        card1_layout.addWidget(c1_title)
-
-        c1_desc = QLabel("Retrieve a company's legal details, employee metrics, core products & services, recent transactions, and public controversies in English or Hebrew using Gemini Pro grounding search.")
-        c1_desc.setObjectName("PageSubtitle")
-        c1_desc.setWordWrap(True)
-        card1_layout.addWidget(c1_desc)
-        cards_layout.addWidget(card1)
-
-        # Card 2: Valuation Models
-        card2 = QFrame()
-        card2.setObjectName("ResultHeaderCard")
-        card2_layout = QVBoxLayout(card2)
-        card2_layout.setSpacing(12)
-        card2_layout.setContentsMargins(20, 20, 20, 20)
-
-        num2_lbl = QLabel("02")
-        num2_lbl.setStyleSheet("font-size: 24px; font-weight: bold; color: #64748b;")
-        card2_layout.addWidget(num2_lbl)
-
-        c2_title = QLabel("Valuation & Modelling")
-        c2_title.setStyleSheet("font-size: 18px; font-weight: bold; color: #0f172a;")
-        card2_layout.addWidget(c2_title)
-
-        c2_desc = QLabel("Workflow stage to load JSON metadata into valuation calculators, configure discount rates, and generate Excel DCF schedules. (Upcoming desktop modules).")
-        c2_desc.setObjectName("PageSubtitle")
-        c2_desc.setWordWrap(True)
-        card2_layout.addWidget(c2_desc)
-        cards_layout.addWidget(card2)
-
-        layout.addLayout(cards_layout)
-
-        # Call to Action Section
-        cta_frame = QFrame()
-        cta_frame.setObjectName("ResultHeaderCard")
-        cta_frame.setStyleSheet("background-color: #eff6ff; border: 1px solid #bfdbfe;")
-        cta_layout = QVBoxLayout(cta_frame)
-        cta_layout.setSpacing(16)
-        cta_layout.setContentsMargins(24, 24, 24, 24)
-
-        cta_title = QLabel("Ready to start a valuation workflow?")
-        cta_title.setStyleSheet("font-size: 18px; font-weight: bold; color: #1e3a8a;")
-        cta_layout.addWidget(cta_title)
-
-        cta_desc = QLabel("Initiate deep semantic search to extract structural JSON files directly into your workspace. Work fully offline with local file exports.")
-        cta_desc.setStyleSheet("color: #1e40af; font-size: 14px;")
-        cta_desc.setWordWrap(True)
-        cta_layout.addWidget(cta_desc)
-
-        btn_layout = QHBoxLayout()
-        btn_layout.setAlignment(Qt.AlignmentFlag.AlignLeft)
-        
-        start_btn = QPushButton("Open Company Deep Search")
-        start_btn.setObjectName("SearchButton")
-        start_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        start_btn.clicked.connect(self.navigate_to_search.emit)
-        btn_layout.addWidget(start_btn)
-        
-        cta_layout.addLayout(btn_layout)
-        layout.addWidget(cta_frame)
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.arrange_cards()

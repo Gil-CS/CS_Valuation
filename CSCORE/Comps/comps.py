@@ -60,6 +60,7 @@ class HistoricalStatistic:
         prices_df: pd.DataFrame = None,
         drop_until_convergence: bool = False,
         return_n_outliers: bool = False,
+        cached_statistics: pd.DataFrame = None,
     ):
         """
         Initialize a HistoricalStatistic object.
@@ -124,7 +125,9 @@ class HistoricalStatistic:
                 self.S0 = None
 
         # Get the historical statistic
-        self.Stat_df = None if not isinstance(self.Prices_df, pd.DataFrame) else self.get_historical_stat()
+        self.Stat_df = cached_statistics
+        if self.Stat_df is None and isinstance(self.Prices_df, pd.DataFrame):
+            self.Stat_df = self.get_historical_stat()
 
     ########################## Methods #########################################
 
@@ -348,6 +351,7 @@ class Company:
         balance_sheet: pd.DataFrame = None,
         income_statement: pd.DataFrame = None,
         prices_df: pd.DataFrame = None,
+        cached_statistics: dict = None,
     ):
         """
         Initialize a Company object.
@@ -417,6 +421,7 @@ class Company:
                 company=self.Name,
                 symbol=self.Symbol,
                 prices_df=self.Prices_df,
+                cached_statistics=(cached_statistics or {}).get("vol"),
             )
         )
 
@@ -432,6 +437,7 @@ class Company:
                 company=self.Name,
                 symbol=self.Symbol,
                 prices_df=self.Prices_df,
+                cached_statistics=(cached_statistics or {}).get("beta"),
             )
         )
 
@@ -444,8 +450,8 @@ class Company:
 
     ########### get_attributes_from_excel_sheet ###########
 
+    @staticmethod
     def get_attributes_from_excel_sheet(
-        self,
         ws: Optional[openpyxl.worksheet.worksheet.Worksheet] = None,
         ws_df: Optional[pd.DataFrame] = None,
         sheet_name: Optional[str] = None,
@@ -490,7 +496,7 @@ class Company:
         )
         if datetime.time(0, 0) in income_statement.columns:
             income_statement.drop(columns=[datetime.time(0, 0)], inplace=True)
-        new_cols_IS = [col for col in income_statement.columns if col]
+        new_cols_IS = [col for col in income_statement.columns if pd.notna(col) and col]
         income_statement = income_statement[new_cols_IS]
 
         # Get the balance sheet
@@ -499,7 +505,7 @@ class Company:
         balance_sheet = balance_sheet.set_index("Balance Sheet")
         if datetime.time(0, 0) in balance_sheet.columns:
             balance_sheet.drop(columns=[datetime.time(0, 0)], inplace=True)
-        new_cols_BS = [col for col in balance_sheet.columns if col]
+        new_cols_BS = [col for col in balance_sheet.columns if pd.notna(col) and col]
         balance_sheet = balance_sheet[new_cols_BS]
 
         # Get the name, industry, website, exchange, country, currency from the attributes
@@ -1163,7 +1169,8 @@ class CompsAnalysis:
 
     ########### get_comps_data_from_excel ###########
 
-    def get_comps_data_from_excel(self, comps_file: Union[str, BytesIO], comps_sheet: str):
+    @staticmethod
+    def get_comps_data_from_excel(comps_file: Union[str, BytesIO], comps_sheet: str):
         """
         Get the comps data from an excel file.
 
@@ -1265,7 +1272,7 @@ class CompsAnalysis:
 
     ########### to_json ###########
 
-    def to_json(self) -> str:
+    def to_json(self, include_workspace_state=False) -> str:
         """
         Serialize the CompsAnalysis object to a JSON string.
         """
@@ -1296,6 +1303,12 @@ class CompsAnalysis:
                 "income_statement": company.Income_statement.to_json(orient='split', date_format='iso') if isinstance(company.Income_statement, pd.DataFrame) else None,
                 "prices_df": company.Prices_df.to_json(orient='split', date_format='iso') if isinstance(company.Prices_df, pd.DataFrame) else None
             }
+            if include_workspace_state:
+                comp_data["statistics"] = {
+                    key: history.Stat_df.reset_index().to_json(orient="split", double_precision=15)
+                    for key, history in (("vol", company.Historical_volatility), ("beta", company.Historical_beta))
+                    if history is not None and isinstance(history.Stat_df.index, pd.MultiIndex)
+                }
             comps_list_data.append(comp_data)
             
         data = {
@@ -1315,6 +1328,11 @@ class CompsAnalysis:
             "unlevered": self.Unlevered,
             "comps_list": comps_list_data
         }
+        if include_workspace_state:
+            data["peer_inclusion"] = {
+                key: {str(ticker): bool(value) for ticker, value in stat.Meta_df.Comperable.items()}
+                for key, stat in (("vol", self.Comps_volatility), ("beta", self.Comps_beta))
+            }
         return json.dumps(data, indent=2)
 
     ########### from_json ###########
@@ -1374,7 +1392,11 @@ class CompsAnalysis:
                 tax_rate=comp_data["tax_rate"],
                 balance_sheet=pd.read_json(StringIO(comp_data["balance_sheet"]), orient='split') if comp_data["balance_sheet"] else None,
                 income_statement=pd.read_json(StringIO(comp_data["income_statement"]), orient='split') if comp_data["income_statement"] else None,
-                prices_df=comp_prices
+                prices_df=comp_prices,
+                cached_statistics={
+                    key: pd.read_json(StringIO(frame), orient="split", dtype=False).set_index(["Period", "Frequency"])
+                    for key, frame in comp_data.get("statistics", {}).items()
+                },
             )
             comps_list.append(comp)
             
@@ -1395,4 +1417,10 @@ class CompsAnalysis:
             drop_outliers_until_convergence=data["drop_outliers_until_convergence"],
             unlevered=data["unlevered"]
         )
+        for key, stat in (("vol", obj.Comps_volatility), ("beta", obj.Comps_beta)):
+            flags = data.get("peer_inclusion", {}).get(key, {})
+            if flags:
+                stat.Meta_df["Comperable"] = [flags.get(str(ticker), True) for ticker in stat.Meta_df.index]
+                stat.Stat_df = stat.get_comps_stat_df()
+                stat.Summary_df = stat.get_summary_table()
         return obj

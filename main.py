@@ -16,6 +16,7 @@ def main():
 
     # Launch MainWindow
     window = MainWindow()
+    window.restore_recovery()
     window.show()
 
     # Run Qt Event Loop

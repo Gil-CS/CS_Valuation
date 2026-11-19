@@ -1,11 +1,13 @@
 import json
 import os
+from html import escape
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QFrame, QScrollArea, QFileDialog, QMessageBox,
-    QTextEdit
+    QTextEdit, QSizePolicy
 )
 from PySide6.QtCore import Qt, Signal, QThread
+from ui.report_export import write_report_pdf
 from services.gemini_service import analyze_company
 
 TRANSLATIONS = {
@@ -16,6 +18,7 @@ TRANSLATIONS = {
         "error": "Failed to generate analysis. Please try again later or check your API key config.",
         "download": "Save JSON to File",
         "save_html": "Save HTML Report",
+        "save_pdf": "Save PDF Report",
         "targetAnalysis": "Valuation Target Analysis",
         "country": "Country & Incorporation",
         "employees": "Number of Employees",
@@ -50,6 +53,7 @@ TRANSLATIONS = {
         "error": "אירעה שגיאה ביצירת הניתוח. אנא נסה שוב מאוחר יותר או בדוק את הגדרות ה-API שלך.",
         "download": "שמור JSON לקובץ",
         "save_html": "שמור דוח HTML",
+        "save_pdf": "שמור דוח PDF",
         "targetAnalysis": "ניתוח חברת יעד",
         "country": "מדינה והתאגדות",
         "employees": "מספר עובדים",
@@ -93,6 +97,8 @@ class AnalysisWorker(QThread):
             result = analyze_company(self.company_name, self.language)
             self.finished.emit(result)
         except Exception as e:
+            import traceback
+            traceback.print_exc()
             self.error.emit(str(e))
 
 class DataCardWidget(QFrame):
@@ -108,16 +114,23 @@ class DataCardWidget(QFrame):
         
         title_lbl = QLabel(title)
         title_lbl.setObjectName("DataCardLabel")
+        title_lbl.setWordWrap(True)
         title_lbl.setAlignment(align)
         layout.addWidget(title_lbl)
         
         content, sources = ext_data
-        sources_html = " ".join([f'<a href="{url}" style="color: #2563eb; text-decoration: underline;">[{name}]</a>' for name, url in sources])
-        text = f"{content} {sources_html}"
+        sources_html = " ".join(
+            f'<a href="{escape(url)}" style="color: #2563eb; text-decoration: underline;">[{escape(name)}]</a>'
+            for name, url in sources
+        )
+        text = f"{escape(content).replace(chr(10), '<br>')} {sources_html}"
         
         content_lbl = QLabel(text)
         content_lbl.setObjectName("DataCardContent")
         content_lbl.setWordWrap(True)
+        content_policy = content_lbl.sizePolicy()
+        content_policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
+        content_lbl.setSizePolicy(content_policy)
         content_lbl.setOpenExternalLinks(True)
         content_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
         content_lbl.setAlignment(align)
@@ -133,9 +146,16 @@ class SearchPage(QWidget):
 
     def init_ui(self):
         # Main layout
-        self.main_layout = QVBoxLayout(self)
-        self.main_layout.setContentsMargins(30, 30, 30, 30)
-        self.main_layout.setSpacing(20)
+        page_layout = QHBoxLayout(self)
+        page_layout.setContentsMargins(24, 28, 24, 24)
+        content = QWidget()
+        content.setObjectName("ResearchWorkspace")
+        content.setMaximumWidth(1600)
+        page_layout.addWidget(content, 1)
+        page_layout.addStretch()
+        self.main_layout = QVBoxLayout(content)
+        self.main_layout.setContentsMargins(0, 0, 0, 0)
+        self.main_layout.setSpacing(14)
 
         # Header with Language Switcher
         header_bar = QHBoxLayout()
@@ -143,8 +163,8 @@ class SearchPage(QWidget):
         self.lang_btn.setObjectName("LangBtn")
         self.lang_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.lang_btn.clicked.connect(self.toggle_language)
-        header_bar.addWidget(self.lang_btn)
         header_bar.addStretch()
+        header_bar.addWidget(self.lang_btn)
         self.main_layout.addLayout(header_bar)
 
         # Title & Subtitle
@@ -164,24 +184,27 @@ class SearchPage(QWidget):
         self.search_input = QLineEdit()
         self.search_input.setObjectName("SearchInput")
         self.search_input.returnPressed.connect(self.start_analysis)
-        search_layout.addWidget(self.search_input, 4)
+        search_layout.addWidget(self.search_input, 1)
 
         self.search_btn = QPushButton()
         self.search_btn.setObjectName("SearchButton")
+        self.search_btn.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         self.search_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.search_btn.clicked.connect(self.start_analysis)
-        search_layout.addWidget(self.search_btn, 1)
+        search_layout.addWidget(self.search_btn)
 
         self.upload_btn = QPushButton()
         self.upload_btn.setObjectName("ActionBtn")
+        self.upload_btn.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         self.upload_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.upload_btn.clicked.connect(self.upload_json_file)
-        search_layout.addWidget(self.upload_btn, 1)
+        search_layout.addWidget(self.upload_btn)
 
         self.main_layout.addLayout(search_layout)
 
         # Loading / Error indicator
         self.status_lbl = QLabel("")
+        self.status_lbl.setWordWrap(True)
         self.status_lbl.setObjectName("PageSubtitle")
         self.status_lbl.setStyleSheet("font-weight: 600; color: #2563eb;")
         self.status_lbl.setVisible(False)
@@ -191,7 +214,8 @@ class SearchPage(QWidget):
         self.scroll_area = QScrollArea()
         self.scroll_area.setWidgetResizable(True)
         self.scroll_area.setVisible(False)
-        self.main_layout.addWidget(self.scroll_area)
+        self.main_layout.addWidget(self.scroll_area, 1)
+        self.main_layout.addStretch()
 
         # Container for Scroll contents
         self.results_container = QWidget()
@@ -207,7 +231,7 @@ class SearchPage(QWidget):
         
         # Adjust UI layout directions for LTR/RTL
         layout_dir = Qt.LayoutDirection.RightToLeft if self.language == "Hebrew" else Qt.LayoutDirection.LeftToRight
-        self.setLayoutDirection(layout_dir)
+        self.main_layout.parentWidget().setLayoutDirection(layout_dir)
 
         self.title_lbl.setText(t["title"])
         self.subtitle_lbl.setText(t["subtitle"])
@@ -278,11 +302,10 @@ class SearchPage(QWidget):
         h_layout.setSpacing(16)
 
         # Top line: Title & Action buttons
-        top_bar = QHBoxLayout()
         name_lbl = QLabel(self.analysis_data["company_name"])
-        name_lbl.setStyleSheet("font-size: 24px; font-weight: bold; color: #0f172a;")
-        top_bar.addWidget(name_lbl)
-        top_bar.addStretch()
+        name_lbl.setStyleSheet("font-size: 28px; font-weight: bold; color: #0f172a;")
+        name_lbl.setWordWrap(True)
+        h_layout.addWidget(name_lbl)
 
         # Action Buttons Layout (Save JSON, Save HTML, View JSON)
         actions_bar = QHBoxLayout()
@@ -298,13 +321,18 @@ class SearchPage(QWidget):
         btn_save_html.clicked.connect(self.save_html_report)
         actions_bar.addWidget(btn_save_html)
 
+        btn_save_pdf = QPushButton(t["save_pdf"])
+        btn_save_pdf.setObjectName("ActionBtn")
+        btn_save_pdf.clicked.connect(self.save_pdf_report)
+        actions_bar.addWidget(btn_save_pdf)
+
         btn_save_json = QPushButton(t["download"])
         btn_save_json.setObjectName("ActionBtn")
         btn_save_json.clicked.connect(self.save_json_file)
         actions_bar.addWidget(btn_save_json)
 
-        top_bar.addLayout(actions_bar)
-        h_layout.addLayout(top_bar)
+        actions_bar.addStretch()
+        h_layout.addLayout(actions_bar)
 
         # Main Info area
         self.info_stack = QWidget()
@@ -444,7 +472,7 @@ class SearchPage(QWidget):
         # TextEdit view for Raw JSON (initially hidden)
         self.json_viewer = QTextEdit()
         self.json_viewer.setObjectName("SearchInput")
-        self.json_viewer.setStyleSheet("font-family: 'Consolas', 'Courier New', monospace; font-size: 13px; color: #10b981; background-color: #0f172a;")
+        self.json_viewer.setStyleSheet("font-family: 'Consolas', 'Courier New', monospace; font-size: 16px; color: #10b981; background-color: #0f172a;")
         self.json_viewer.setReadOnly(True)
         self.json_viewer.setText(json.dumps(self.analysis_data, indent=2, ensure_ascii=False))
         self.json_viewer.setVisible(False)
@@ -484,36 +512,69 @@ class SearchPage(QWidget):
                 QMessageBox.critical(self, "Error", f"Could not save JSON file.\n{str(e)}")
 
     def save_html_report(self):
+        self.save_report("html")
+
+    def save_pdf_report(self):
+        self.save_report("pdf")
+
+    def save_report(self, file_format):
         if not self.analysis_data:
             return
         t = TRANSLATIONS[self.language]
 
         safe_name = "".join(c if c.isalnum() else "_" for c in self.analysis_data["company_name"]).lower()
-        default_name = f"{safe_name}_report.html"
+        default_name = f"{safe_name}_report.{file_format}"
+        is_pdf = file_format == "pdf"
 
         file_path, _ = QFileDialog.getSaveFileName(
             self,
-            t["save_html"],
+            t[f"save_{file_format}"],
             default_name,
-            "HTML Files (*.html);;All Files (*)"
+            "PDF Files (*.pdf)" if is_pdf else "HTML Files (*.html);;All Files (*)"
         )
 
         if not file_path:
             return
+
+        if is_pdf and not file_path.lower().endswith(".pdf"):
+            file_path += ".pdf"
+
+        try:
+            html_content = self.build_report_html()
+            if is_pdf:
+                write_report_pdf(file_path, html_content)
+            else:
+                with open(file_path, "w", encoding="utf-8") as report_file:
+                    report_file.write(html_content)
+            QMessageBox.information(self, "Success", t["success_save"].format(os.path.basename(file_path)))
+        except Exception as error:
+            QMessageBox.critical(self, "Error", f"Could not save {file_format.upper()} report.\n{error}")
+
+    def build_report_html(self):
+        t = TRANSLATIONS[self.language]
+        company_name = escape(self.analysis_data["company_name"])
+        description_html = "".join(
+            f"<p>{escape(line.strip())}</p>"
+            for line in self.analysis_data["company_description"].splitlines()
+            if line.strip()
+        )
 
         # Construct beautiful HTML report mapping the styles
         dir_attr = "rtl" if self.language == "Hebrew" else "ltr"
         
         def render_fact_html(ext_data):
             content, sources = ext_data
-            sources_html = " ".join([f'<a href="{url}" class="source" target="_blank">[{name}]</a>' for name, url in sources])
-            return f"{content} {sources_html}"
+            sources_html = " ".join(
+                f'<a href="{escape(url)}" class="source" target="_blank">[{escape(name)}]</a>'
+                for name, url in sources
+            )
+            return f"{escape(content)} {sources_html}"
 
         products_html = ""
         for p in self.analysis_data["products_and_services"]:
             products_html += f"""
             <div class="card">
-                <h3>{p['name']}</h3>
+                <h3>{escape(p['name'])}</h3>
                 <p><strong>{t['description']}:</strong> {render_fact_html(p['description'])}</p>
                 <p><strong>{t['businessModel']}:</strong> {render_fact_html(p['business_model'])}</p>
                 <p><strong>{t['targetMarket']}:</strong> {render_fact_html(p['target_market'])}</p>
@@ -540,11 +601,11 @@ class SearchPage(QWidget):
         else:
             ct_html = f"<p>{t['noControversies']}</p>"
 
-        html_content = f"""<!DOCTYPE html>
+        return f"""<!DOCTYPE html>
 <html dir="{dir_attr}">
 <head>
     <meta charset="UTF-8">
-    <title>{self.analysis_data['company_name']} - {t['targetAnalysis']}</title>
+    <title>{company_name} - {t['targetAnalysis']}</title>
     <style>
         body {{
             font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
@@ -569,7 +630,7 @@ class SearchPage(QWidget):
         .desc-box {{ background: #f8fafc; border-radius: 12px; padding: 20px; border: 1px solid #f1f5f9; margin-bottom: 20px; }}
         .grid {{ display: flex; gap: 20px; margin-bottom: 25px; }}
         .grid-card {{ flex: 1; background: #ffffff; border: 1px solid #e2e8f0; padding: 15px; border-radius: 12px; }}
-        .grid-card-title {{ font-size: 11px; font-weight: bold; text-transform: uppercase; color: #64748b; margin-bottom: 5px; }}
+        .grid-card-title {{ font-size: 11px; font-weight: bold; text-transform: uppercase; color: #64748b; margin: 0 0 5px; padding: 0; border: none; }}
         .card {{ background: #ffffff; border: 1px solid #e2e8f0; padding: 15px; border-radius: 12px; margin-bottom: 15px; }}
         .bg-warning {{ border-color: #fef08a; background: #fefce8; }}
         .source {{ font-size: 11px; color: #2563eb; text-decoration: underline; margin-left: 5px; }}
@@ -577,22 +638,22 @@ class SearchPage(QWidget):
         strong {{ color: #334155; }}
     </style>
 </head>
-<body>
+<body dir="{dir_attr}">
     <div class="container">
-        <h1>{self.analysis_data['company_name']}</h1>
+        <h1>{company_name}</h1>
         <div class="subtitle">{t['targetAnalysis']}</div>
         
         <div class="desc-box">
-            <p>{self.analysis_data['company_description']}</p>
+            {description_html}
         </div>
 
         <div class="grid">
             <div class="grid-card">
-                <div class="grid-card-title">{t['country']}</div>
+                <h2 class="grid-card-title">{t['country']}</h2>
                 <div>{render_fact_html(self.analysis_data['country_and_incorporation'])}</div>
             </div>
             <div class="grid-card">
-                <div class="grid-card-title">{t['employees']}</div>
+                <h2 class="grid-card-title">{t['employees']}</h2>
                 <div>{render_fact_html(self.analysis_data['number_of_employees'])}</div>
             </div>
         </div>
@@ -609,12 +670,6 @@ class SearchPage(QWidget):
 </body>
 </html>
 """
-        try:
-            with open(file_path, 'w', encoding='utf-8') as f:
-                f.write(html_content)
-            QMessageBox.information(self, "Success", t["success_save"].format(os.path.basename(file_path)))
-        except Exception as e:
-            QMessageBox.critical(self, "Error", f"Could not save HTML report.\n{str(e)}")
 
     def upload_json_file(self):
         t = TRANSLATIONS[self.language]

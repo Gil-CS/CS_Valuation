@@ -241,4 +241,17 @@ QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
     background: none;
     border: none;
 }
+
+#ResearchWorkspace #PageTitle { font-size: 32px; }
+#ResearchWorkspace #PageSubtitle,
+#ResearchWorkspace #CompanyDescriptionBox,
+#ResearchWorkspace #DataCardContent,
+#ResearchWorkspace #MarketContext QLabel { font-size: 18px; }
+#ResearchWorkspace QLineEdit#SearchInput { font-size: 17px; }
+#ResearchWorkspace #SearchButton,
+#ResearchWorkspace #ActionBtn,
+#ResearchWorkspace #LangBtn,
+#ResearchWorkspace #DataCardLabel { font-size: 15px; }
+#ResearchWorkspace #ProductCardTitle { font-size: 19px; }
+#ResearchWorkspace #SectionHeader { font-size: 22px; }
 """

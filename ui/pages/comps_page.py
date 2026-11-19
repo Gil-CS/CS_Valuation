@@ -1,63 +1,93 @@
 import io
 import os
-import json
+from html import escape
 import pandas as pd
-import datetime
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QPushButton, QFrame, QScrollArea, QFileDialog, QMessageBox,
     QTabWidget, QComboBox, QCheckBox, QTableWidget, QTableWidgetItem,
-    QRadioButton, QButtonGroup, QHeaderView, QDateEdit, QSizePolicy
+    QGridLayout, QHeaderView, QSizePolicy
 )
-from PySide6.QtCore import Qt, Signal, QThread, QDate
-from PySide6.QtGui import QPixmap, QImage
+from PySide6.QtCore import Qt, Signal, QThread, QSignalBlocker, QRectF, QSize, QTimer
+from PySide6.QtGui import QColor, QPainter, QPixmap, QImage
+from ui.engagement import EngagementDetails
+from CSCORE.Comps.dataset import CompsDataset
+
+
+class PeerValueBar(QWidget):
+    def __init__(self, value, low, high):
+        super().__init__()
+        self.value = value
+        self.low = low
+        self.high = high
+        self.setMinimumHeight(32)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        track = QRectF(1, 5, max(0, self.width() - 2), self.height() - 10)
+        painter.setBrush(QColor("#eaf0f8"))
+        painter.drawRoundedRect(track, 4, 4)
+        span = self.high - self.low
+        if not span:
+            return
+        origin = track.left() - self.low / span * track.width()
+        endpoint = origin + self.value / span * track.width()
+        painter.setBrush(QColor("#2462b1" if self.value >= 0 else "#9b531e"))
+        painter.drawRoundedRect(
+            QRectF(min(origin, endpoint), track.top(), abs(endpoint - origin), track.height()), 4, 4
+        )
+        if self.low < 0:
+            painter.fillRect(QRectF(origin, track.top(), 1, track.height()), QColor("#425875"))
+
 
 class ResizableImageLabel(QLabel):
+    resized = Signal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.original_pixmap = None
+        self.chart_pixmap = QPixmap()
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setSizePolicy(
-            QSizePolicy.Policy.Expanding,
-            QSizePolicy.Policy.Expanding
-        )
-        
-    def setPixmap(self, pixmap):
-        self.original_pixmap = pixmap
-        self.update_pixmap()
-        
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+    def sizeHint(self):
+        return QSize(480, 250)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.update_pixmap()
-        
-    def update_pixmap(self):
-        if self.original_pixmap and not self.original_pixmap.isNull():
-            w = self.width()
-            h = self.height()
-            w = max(50, w - 24)
-            h = max(50, h - 24)
-            scaled = self.original_pixmap.scaled(
-                w, h,
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation
-            )
-            super().setPixmap(scaled)
+        self.resized.emit()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.resized.emit()
+
+    def set_chart(self, pixmap):
+        self.chart_pixmap = pixmap
+        self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self.chart_pixmap.isNull():
+            bounds = self.contentsRect()
+            size = self.chart_pixmap.size().scaled(bounds.size(), Qt.AspectRatioMode.KeepAspectRatio)
+            target = QRectF(0, 0, size.width(), size.height())
+            target.moveCenter(QRectF(bounds).center())
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            painter.drawPixmap(target, self.chart_pixmap, QRectF(self.chart_pixmap.rect()))
+
 
 from CSCORE.Comps.comps import CompsAnalysis, Company, CompsStatistic
 
 TRANSLATIONS = {
     "English": {
         "title": "Comps Analysis & Statistics",
-        "subtitle": "Calculate and estimate volatility, beta, leverage, and multiples offline.",
-        "val_date": "Valuation Date",
-        "comp_name": "Company Name",
-        "symbol": "Symbol",
-        "data_src": "Data Source Selection",
+        "subtitle": "Estimate historical beta and volatility from comparable companies.",
         "src_excel": "Upload Excel File",
-        "src_yahoo": "Fetch from Yahoo Finance",
         "select_file": "Select Comps Excel File",
         "file_selected": "Selected: {}",
-        "tickers_label": "Enter Tickers (space separated)",
         "run_btn": "Run Comps Analysis",
         "run_msg": "Running mathematical comps models... Please wait.",
         "error_run": "Failed to run comps analysis.\nDetail: {}",
@@ -84,26 +114,27 @@ TRANSLATIONS = {
         "leverage": "Leverage",
         "balance_sheet": "Balance Sheet",
         "income_statement": "Income Statement",
-        "hist_chart_title": "Historical Volatility/Beta Chart",
+        "hist_chart_title": "Returns and historical estimates",
+        "financial_statements": "Financial statements",
+        "no_statement": "No statement data available.",
+        "chart_unavailable": "Historical chart unavailable.",
         "success_save": "Workbook successfully saved to {}",
         "ticker_col": "Ticker",
-        "src_json": "Load from Saved JSON",
+        "src_json": "Upload Saved Data",
+        "factset": "Get FactSet Data",
+        "factset_pending": "FactSet integration is planned.",
+        "select_input": "Upload an Excel workbook or saved comps analysis first.",
+        "empty_saved_data": "The saved data file is empty.",
         "select_json": "Select Comps JSON File",
         "save_json": "Save Analysis to JSON",
-        "success_save_json": "Analysis successfully saved to JSON at {}"
+        "success_save_json": "Analysis successfully saved to JSON at {}",
     },
     "Hebrew": {
         "title": "ניתוח והערכת חברות השוואה",
-        "subtitle": "חשב והערך תנודתיות, בטא, מינוף ומכפילים בצורה לא מקוונת.",
-        "val_date": "תאריך הערכת שווי",
-        "comp_name": "שם החברה",
-        "symbol": "סימול",
-        "data_src": "בחירת מקור נתונים",
+        "subtitle": "אמוד בטא ותנודתיות היסטורית מחברות השוואה.",
         "src_excel": "טען קובץ אקסל",
-        "src_yahoo": "משוך מ-Yahoo Finance",
         "select_file": "בחר קובץ אקסל להשוואה",
         "file_selected": "נבחר: {}",
-        "tickers_label": "הזן טיקרים (מופרדים ברווח)",
         "run_btn": "הרץ ניתוח השוואתי",
         "run_msg": "מריץ מודלים מתמטיים להשוואה... אנא המתן.",
         "error_run": "ההרצה נכשלה.\nפירוט: {}",
@@ -130,13 +161,20 @@ TRANSLATIONS = {
         "leverage": "מינוף",
         "balance_sheet": "מאזן",
         "income_statement": "דוח רווח והפסד",
-        "hist_chart_title": "תרשים היסטוריית תנודתיות/בטא",
+        "hist_chart_title": "תשואות ואומדנים היסטוריים",
+        "financial_statements": "דוחות כספיים",
+        "no_statement": "אין נתונים זמינים לדוח זה.",
+        "chart_unavailable": "התרשים ההיסטורי אינו זמין.",
         "success_save": "קובץ הדוח נשמר בהצלחה בנתיב {}",
         "ticker_col": "טיקר",
-        "src_json": "טען מתוך קובץ JSON שמור",
+        "src_json": "העלה נתונים שמורים",
+        "factset": "קבל נתוני FactSet",
+        "factset_pending": "חיבור ל-FactSet מתוכנן.",
+        "select_input": "יש להעלות קובץ אקסל או ניתוח חברות השוואה שמור.",
+        "empty_saved_data": "קובץ הנתונים השמורים ריק.",
         "select_json": "בחר קובץ JSON להשוואה",
         "save_json": "שמור ניתוח כקובץ JSON",
-        "success_save_json": "קובץ הניתוח נשמר בהצלחה כקובץ JSON ב-{}"
+        "success_save_json": "קובץ הניתוח נשמר בהצלחה כקובץ JSON ב-{}",
     }
 }
 
@@ -144,13 +182,11 @@ class CompsAnalysisWorker(QThread):
     finished = Signal(CompsAnalysis)
     error = Signal(str)
 
-    def __init__(self, main_company, symbol, valuation_date, file_bytes=None, tickers_list=None, json_content=None):
+    def __init__(self, main_company, valuation_date, dataset=None, json_content=None):
         super().__init__()
         self.main_company = main_company
-        self.symbol = symbol
         self.valuation_date = valuation_date
-        self.file_bytes = file_bytes
-        self.tickers_list = tickers_list
+        self.dataset = dataset
         self.json_content = json_content
 
     def run(self):
@@ -158,36 +194,26 @@ class CompsAnalysisWorker(QThread):
             if self.json_content:
                 # Load from saved JSON
                 comps_analysis_object = CompsAnalysis.from_json(self.json_content)
-            elif self.file_bytes:
-                # Initialize using local Excel file
-                comps_analysis_object = CompsAnalysis(
-                    main_company=self.main_company,
-                    symbol=self.symbol,
-                    comps_file=self.file_bytes,
-                    comps_sheet="Historical_prices",
-                    analysis_date=self.valuation_date,
-                    period={"vol": "3 Years", "beta": "3 Years"}
-                )
+            elif self.dataset is not None:
+                comps_analysis_object = self.dataset.analyze(self.main_company, self.valuation_date)
             else:
-                # Initialize fetching from Yahoo Finance
-                comps_analysis_object = CompsAnalysis(
-                    main_company=self.main_company,
-                    symbol=self.symbol,
-                    tickers_list=self.tickers_list,
-                    from_yahoo=True,
-                    analysis_date=self.valuation_date,
-                    period={"vol": "3 Years", "beta": "3 Years"}
-                )
+                raise ValueError("No comps data selected.")
             self.finished.emit(comps_analysis_object)
         except Exception as e:
+            import traceback
+            traceback.print_exc()
             self.error.emit(str(e))
 
 class CompsAnalysisPage(QWidget):
+    valuation_date_requested = Signal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.language = "English"
+        self.engagement = EngagementDetails()
         self.comps_analysis_object = None
-        self.excel_file_bytes = None
+        self.dataset = None
+        self.chart_previews = {}
         self.excel_filename = None
         self.excel_json_content = None
         self.excel_json_filename = None
@@ -195,187 +221,111 @@ class CompsAnalysisPage(QWidget):
         self.init_ui()
 
     def init_ui(self):
-        # Master horizontal layout splitting sidebar (left) and results (right)
-        self.master_layout = QHBoxLayout(self)
-        self.master_layout.setContentsMargins(0, 0, 0, 0)
-        self.master_layout.setSpacing(0)
+        page_layout = QVBoxLayout(self)
+        page_layout.setContentsMargins(24, 28, 24, 24)
+        page_layout.setSpacing(16)
 
-        # ----------------------------------------------------
-        # LEFT PANEL: INPUT SIDEBAR
-        # ----------------------------------------------------
-        self.sidebar_frame = QFrame()
-        self.sidebar_frame.setObjectName("SidebarFrame")
-        self.sidebar_frame.setStyleSheet("background-color: #ffffff; border-right: 1px solid #e2e8f0; max-width: 320px;")
-        
-        self.sidebar_layout = QVBoxLayout(self.sidebar_frame)
-        self.sidebar_layout.setContentsMargins(20, 30, 20, 30)
-        self.sidebar_layout.setSpacing(16)
-
-        # Language Switch Button
-        self.lang_btn = QPushButton("עברית")
-        self.lang_btn.setObjectName("LangBtn")
-        self.lang_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.lang_btn.clicked.connect(self.toggle_language)
-        self.sidebar_layout.addWidget(self.lang_btn)
-
-        # Date input
-        self.date_lbl = QLabel()
-        self.date_lbl.setObjectName("SidebarTitle")
-        self.date_lbl.setStyleSheet("font-size: 13px; color: #475569; margin-bottom: -5px;")
-        self.sidebar_layout.addWidget(self.date_lbl)
-        
-        self.date_input = QDateEdit()
-        self.date_input.setCalendarPopup(True)
-        self.date_input.setDate(QDate.currentDate())
-        self.date_input.setObjectName("SearchInput")
-        self.sidebar_layout.addWidget(self.date_input)
-
-        # Company input
-        self.comp_name_lbl = QLabel()
-        self.comp_name_lbl.setObjectName("SidebarTitle")
-        self.comp_name_lbl.setStyleSheet("font-size: 13px; color: #475569; margin-bottom: -5px;")
-        self.sidebar_layout.addWidget(self.comp_name_lbl)
-        
-        self.comp_name_input = QLineEdit("ClearStructure")
-        self.comp_name_input.setObjectName("SearchInput")
-        self.sidebar_layout.addWidget(self.comp_name_input)
-
-        # Symbol input
-        self.symbol_lbl = QLabel()
-        self.symbol_lbl.setObjectName("SidebarTitle")
-        self.symbol_lbl.setStyleSheet("font-size: 13px; color: #475569; margin-bottom: -5px;")
-        self.sidebar_layout.addWidget(self.symbol_lbl)
-        
-        self.symbol_input = QLineEdit("CS")
-        self.symbol_input.setObjectName("SearchInput")
-        self.sidebar_layout.addWidget(self.symbol_input)
-
-        # Data Source Selection (Radio Buttons Group)
-        self.source_group_box = QFrame()
-        self.source_group_box.setStyleSheet("border: 1px solid #f1f5f9; border-radius: 8px; padding: 10px; background-color: #f8fafc;")
-        source_layout = QVBoxLayout(self.source_group_box)
-        source_layout.setSpacing(10)
-        
-        self.source_title = QLabel()
-        self.source_title.setStyleSheet("font-weight: bold; color: #334155; margin-bottom: 5px;")
-        source_layout.addWidget(self.source_title)
-
-        self.radio_excel = QRadioButton()
-        self.radio_excel.setChecked(True)
-        self.radio_excel.toggled.connect(self.toggle_source_view)
-        source_layout.addWidget(self.radio_excel)
-
-        self.radio_yahoo = QRadioButton()
-        self.radio_yahoo.toggled.connect(self.toggle_source_view)
-        source_layout.addWidget(self.radio_yahoo)
-
-        self.radio_json = QRadioButton()
-        self.radio_json.toggled.connect(self.toggle_source_view)
-        source_layout.addWidget(self.radio_json)
-        self.sidebar_layout.addWidget(self.source_group_box)
-
-        # Local Excel Upload Subpanel
-        self.excel_panel = QWidget()
-        excel_layout = QVBoxLayout(self.excel_panel)
-        excel_layout.setContentsMargins(0, 0, 0, 0)
-        excel_layout.setSpacing(8)
-        
-        self.btn_select_file = QPushButton()
-        self.btn_select_file.setObjectName("ActionBtn")
-        self.btn_select_file.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_select_file.clicked.connect(self.upload_excel_file)
-        excel_layout.addWidget(self.btn_select_file)
-        
-        self.lbl_file_path = QLabel("")
-        self.lbl_file_path.setStyleSheet("color: #64748b; font-size: 11px;")
-        self.lbl_file_path.setWordWrap(True)
-        excel_layout.addWidget(self.lbl_file_path)
-        self.sidebar_layout.addWidget(self.excel_panel)
-
-        # Yahoo Tickers Subpanel (Initially hidden)
-        self.yahoo_panel = QWidget()
-        self.yahoo_panel.setVisible(False)
-        yahoo_layout = QVBoxLayout(self.yahoo_panel)
-        yahoo_layout.setContentsMargins(0, 0, 0, 0)
-        yahoo_layout.setSpacing(6)
-        
-        self.lbl_tickers = QLabel()
-        self.lbl_tickers.setStyleSheet("font-size: 12px; color: #475569;")
-        yahoo_layout.addWidget(self.lbl_tickers)
-        
-        self.tickers_input = QLineEdit("AAPL MSFT GOOG AMZN TSLA")
-        self.tickers_input.setObjectName("SearchInput")
-        yahoo_layout.addWidget(self.tickers_input)
-        self.sidebar_layout.addWidget(self.yahoo_panel)
-
-        # JSON Upload Subpanel (Initially hidden)
-        self.json_panel = QWidget()
-        self.json_panel.setVisible(False)
-        json_layout = QVBoxLayout(self.json_panel)
-        json_layout.setContentsMargins(0, 0, 0, 0)
-        json_layout.setSpacing(8)
-        
-        self.btn_select_json = QPushButton()
-        self.btn_select_json.setObjectName("ActionBtn")
-        self.btn_select_json.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_select_json.clicked.connect(self.upload_json_file)
-        json_layout.addWidget(self.btn_select_json)
-        
-        self.lbl_json_path = QLabel("")
-        self.lbl_json_path.setStyleSheet("color: #64748b; font-size: 11px;")
-        self.lbl_json_path.setWordWrap(True)
-        json_layout.addWidget(self.lbl_json_path)
-        self.sidebar_layout.addWidget(self.json_panel)
-
-        # Run Button
-        self.btn_run = QPushButton()
-        self.btn_run.setObjectName("SearchButton")
-        self.btn_run.setStyleSheet("background-color: #2563eb; color: #ffffff; min-height: 40px; font-weight: bold;")
-        self.btn_run.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_run.clicked.connect(self.start_analysis)
-        self.sidebar_layout.addWidget(self.btn_run)
-
-        self.sidebar_layout.addStretch()
-        self.master_layout.addWidget(self.sidebar_frame)
-
-        # ----------------------------------------------------
-        # RIGHT PANEL: SCROLLABLE MAIN RESULTS AREA
-        # ----------------------------------------------------
-        self.results_scroll = QScrollArea()
-        self.results_scroll.setWidgetResizable(True)
-        self.results_scroll.setStyleSheet("background-color: #f8fafc; border: none;")
-        
-        self.results_container = QWidget()
-        self.results_layout = QVBoxLayout(self.results_container)
-        self.results_layout.setContentsMargins(30, 30, 30, 30)
-        self.results_layout.setSpacing(24)
-
-        # Title
+        header = QHBoxLayout()
         self.title_lbl = QLabel()
         self.title_lbl.setObjectName("PageTitle")
-        self.results_layout.addWidget(self.title_lbl)
+        header.addWidget(self.title_lbl, 1)
+        self.lang_btn = QPushButton()
+        self.lang_btn.setObjectName("LangBtn")
+        self.lang_btn.clicked.connect(self.toggle_language)
+        header.addWidget(self.lang_btn)
+        page_layout.addLayout(header)
 
         self.subtitle_lbl = QLabel()
         self.subtitle_lbl.setObjectName("PageSubtitle")
-        self.results_layout.addWidget(self.subtitle_lbl)
+        self.subtitle_lbl.setWordWrap(True)
+        page_layout.addWidget(self.subtitle_lbl)
 
-        # Loading / Status label
-        self.status_lbl = QLabel("")
-        self.status_lbl.setObjectName("PageSubtitle")
-        self.status_lbl.setStyleSheet("font-weight: 600; color: #2563eb;")
-        self.status_lbl.setVisible(False)
-        self.results_layout.addWidget(self.status_lbl)
+        input_card = QFrame()
+        input_card.setObjectName("CompsInputs")
+        input_card.setStyleSheet("""
+            #CompsInputs { background: white; border: 1px solid #dbe4ef; border-radius: 12px; }
+            #CompsInputs QLabel { color: #334155; font-size: 14px; }
+            #CompsInputs QPushButton:disabled { background: #f1f5f9; color: #64748b; border: 1px solid #e2e8f0; }
+        """)
+        card_layout = QVBoxLayout(input_card)
+        card_layout.setContentsMargins(16, 12, 16, 12)
+        card_layout.setSpacing(8)
+        self.input_grid = QGridLayout()
+        self.input_grid.setSpacing(8)
+        card_layout.addLayout(self.input_grid)
 
-        # Tab widget for comps analysis and comparable companies details
+        self.btn_select_file = QPushButton()
+        self.btn_select_file.clicked.connect(self.upload_excel_file)
+        self.btn_select_json = QPushButton()
+        self.btn_select_json.clicked.connect(self.upload_json_file)
+        self.btn_factset = QPushButton()
+        self.btn_factset.setEnabled(False)
+        self.btn_run = QPushButton()
+        self.btn_run.setObjectName("SearchButton")
+        self.btn_run.clicked.connect(self.start_analysis)
+
+        for button in (self.btn_select_file, self.btn_select_json, self.btn_factset):
+            button.setObjectName("ActionBtn")
+        for control in (self.btn_select_file, self.btn_select_json, self.btn_factset, self.btn_run):
+            control.setMinimumHeight(42)
+
+        self.input_controls = [self.btn_select_file, self.btn_select_json, self.btn_factset, self.btn_run]
+        self.inputs_wrapped = None
+        self.input_filename = QLabel()
+        self.input_filename.setWordWrap(True)
+        self.input_filename.hide()
+        card_layout.addWidget(self.input_filename)
+        page_layout.addWidget(input_card)
+
+        self.status_lbl = QLabel()
+        self.status_lbl.setWordWrap(True)
+        self.status_lbl.hide()
+        page_layout.addWidget(self.status_lbl)
+
+        exports = QHBoxLayout()
+        self.btn_download = QPushButton()
+        self.btn_download.clicked.connect(self.save_excel_file)
+        self.btn_save_json = QPushButton()
+        self.btn_save_json.clicked.connect(self.save_json_file)
+        for button in (self.btn_download, self.btn_save_json):
+            button.setObjectName("ActionBtn")
+            button.setEnabled(False)
+            exports.addWidget(button)
+        exports.addStretch()
+        page_layout.addLayout(exports)
+
+        self.results_scroll = QScrollArea()
+        self.results_scroll.setWidgetResizable(True)
+        self.results_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.results_tabs = QTabWidget()
         self.results_tabs.setObjectName("StackedWidget")
-        self.results_tabs.setVisible(False)
-        self.results_layout.addWidget(self.results_tabs)
-
-        self.results_scroll.setWidget(self.results_container)
-        self.master_layout.addWidget(self.results_scroll)
-
+        self.results_tabs.setStyleSheet("""
+            QTabWidget::pane { border: 1px solid #dbe4ef; background: #f8fafc; }
+            QTabBar::tab { padding: 9px 14px; color: #334155; background: #eaf0f8; }
+            QTabBar::tab:selected { color: #163969; background: #ffffff; border-bottom: 2px solid #2462b1; }
+        """)
+        self.results_tabs.currentChanged.connect(self.load_company_tab)
+        self.results_scroll.setWidget(self.results_tabs)
+        self.results_scroll.hide()
+        page_layout.addWidget(self.results_scroll, 1)
+        page_layout.addStretch()
         self.update_translations()
+
+    def arrange_inputs(self):
+        required_width = sum(control.minimumSizeHint().width() for control in self.input_controls)
+        wrapped = self.width() < required_width + 128
+        if wrapped == self.inputs_wrapped:
+            return
+        for index, control in enumerate(self.input_controls):
+            self.input_grid.removeWidget(control)
+            row, column = divmod(index, 2 if wrapped else 4)
+            self.input_grid.addWidget(control, row, column, Qt.AlignmentFlag.AlignBottom)
+        self.input_grid.setColumnStretch(4, 1)
+        self.inputs_wrapped = wrapped
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.arrange_inputs()
 
     def toggle_language(self):
         self.language = "Hebrew" if self.language == "English" else "English"
@@ -391,35 +341,25 @@ class CompsAnalysisPage(QWidget):
 
         self.title_lbl.setText(t["title"])
         self.subtitle_lbl.setText(t["subtitle"])
-        self.date_lbl.setText(t["val_date"])
-        self.comp_name_lbl.setText(t["comp_name"])
-        self.symbol_lbl.setText(t["symbol"])
-        self.source_title.setText(t["data_src"])
-        self.radio_excel.setText(t["src_excel"])
-        self.radio_yahoo.setText(t["src_yahoo"])
-        self.radio_json.setText(t["src_json"])
-        self.btn_select_file.setText(t["select_file"])
-        self.btn_select_json.setText(t["select_json"])
-        self.lbl_tickers.setText(t["tickers_label"])
+        self.btn_select_file.setText(t["src_excel"])
+        self.btn_select_json.setText(t["src_json"])
+        self.btn_factset.setText(t["factset"])
+        self.btn_factset.setToolTip(t["factset_pending"])
         self.btn_run.setText(t["run_btn"])
+        self.btn_download.setText(t["download_xlsx"])
+        self.btn_save_json.setText(t["save_json"])
         self.lang_btn.setText("English" if is_rtl else "עברית")
+        self.arrange_inputs()
+        self.update_selected_file()
 
-        if self.excel_filename:
-            self.lbl_file_path.setText(t["file_selected"].format(self.excel_filename))
-        if self.excel_json_filename:
-            self.lbl_json_path.setText(t["file_selected"].format(self.excel_json_filename))
-
-        # Re-render active tabs to refresh labels
         if self.comps_analysis_object:
             self.render_all_tabs()
 
-    def toggle_source_view(self):
-        is_excel = self.radio_excel.isChecked()
-        is_yahoo = self.radio_yahoo.isChecked()
-        is_json = self.radio_json.isChecked()
-        self.excel_panel.setVisible(is_excel)
-        self.yahoo_panel.setVisible(is_yahoo)
-        self.json_panel.setVisible(is_json)
+    def update_selected_file(self):
+        filename = self.excel_filename or self.excel_json_filename
+        self.input_filename.setVisible(bool(filename))
+        if filename:
+            self.input_filename.setText(TRANSLATIONS[self.language]["file_selected"].format(filename))
 
     def upload_excel_file(self):
         t = TRANSLATIONS[self.language]
@@ -427,14 +367,14 @@ class CompsAnalysisPage(QWidget):
             self,
             t["select_file"],
             "",
-            "Excel Files (*.xlsx *.xls);;All Files (*)"
+            "Excel Files (*.xlsx *.xlsm);;All Files (*)"
         )
         if file_path:
             try:
-                with open(file_path, 'rb') as f:
-                    self.excel_file_bytes = io.BytesIO(f.read())
+                self.dataset = CompsDataset.from_excel(file_path)
                 self.excel_filename = os.path.basename(file_path)
-                self.lbl_file_path.setText(t["file_selected"].format(self.excel_filename))
+                self.excel_json_content = self.excel_json_filename = None
+                self.update_selected_file()
             except Exception as e:
                 QMessageBox.critical(self, "Error", f"Failed to read file: {str(e)}")
 
@@ -449,9 +389,13 @@ class CompsAnalysisPage(QWidget):
         if file_path:
             try:
                 with open(file_path, 'r', encoding='utf-8') as f:
-                    self.excel_json_content = f.read()
+                    content = f.read()
+                if not content.strip():
+                    raise ValueError(t["empty_saved_data"])
+                self.excel_json_content = content
                 self.excel_json_filename = os.path.basename(file_path)
-                self.lbl_json_path.setText(t["file_selected"].format(self.excel_json_filename))
+                self.dataset = self.excel_filename = None
+                self.update_selected_file()
             except Exception as e:
                 QMessageBox.critical(self, "Error", f"Failed to read file: {str(e)}")
 
@@ -475,85 +419,91 @@ class CompsAnalysisPage(QWidget):
                 QMessageBox.critical(self, "Error", f"Failed to save file: {str(e)}")
 
     def start_analysis(self):
-        main_comp = self.comp_name_input.text().strip()
-        sym = self.symbol_input.text().strip()
-        q_date = self.date_input.date()
-        val_date = pd.Timestamp(q_date.year(), q_date.month(), q_date.day())
+        if self.dataset is None and not self.excel_json_content:
+            QMessageBox.warning(self, "Warning", TRANSLATIONS[self.language]["select_input"])
+            return
 
-        is_excel = self.radio_excel.isChecked()
-        is_yahoo = self.radio_yahoo.isChecked()
-        is_json = self.radio_json.isChecked()
-        
-        file_bytes = self.excel_file_bytes if is_excel else None
-        tickers = self.tickers_input.text().strip().split() if is_yahoo else None
-        json_content = self.excel_json_content if is_json else None
-
-        if is_excel and not file_bytes:
-            QMessageBox.warning(self, "Warning", "Please select a comps Excel file first.")
+        date = self.engagement.valuation_date
+        if self.dataset is not None and date is None:
+            self.valuation_date_requested.emit()
             return
-        if is_yahoo and not tickers:
-            QMessageBox.warning(self, "Warning", "Please enter at least one ticker symbol.")
-            return
-        if is_json and not json_content:
-            QMessageBox.warning(self, "Warning", "Please select a comps JSON file first.")
-            return
+        val_date = pd.Timestamp(date) if date is not None else None
 
         # UI Updates for loading state
         self.btn_run.setDisabled(True)
+        self.btn_select_file.setDisabled(True)
+        self.btn_select_json.setDisabled(True)
+        self.btn_download.setDisabled(True)
+        self.btn_save_json.setDisabled(True)
         self.status_lbl.setText(TRANSLATIONS[self.language]["run_msg"])
         self.status_lbl.setStyleSheet("font-weight: 600; color: #2563eb;")
         self.status_lbl.setVisible(True)
-        self.results_tabs.setVisible(False)
-        self.comps_analysis_object = None
-
+        self.results_scroll.setVisible(False)
         # Threaded background calculations
         self.worker = CompsAnalysisWorker(
-            main_company=main_comp,
-            symbol=sym,
+            main_company=self.engagement.target_company,
             valuation_date=val_date,
-            file_bytes=file_bytes,
-            tickers_list=tickers,
-            json_content=json_content
+            dataset=self.dataset,
+            json_content=self.excel_json_content
         )
         self.worker.finished.connect(self.on_analysis_success)
         self.worker.error.connect(self.on_analysis_error)
         self.worker.start()
 
-    def on_analysis_success(self, comps_obj):
+    def on_analysis_success(self, comps_obj, statistic="vol", previews=None, tab=0):
+        self.chart_previews = {} if previews is None else previews
         self.comps_analysis_object = comps_obj
+        self.selected_stat = statistic
+        self.param_outliers = dict(comps_obj.Outliers)
+        self.param_period = dict(comps_obj.Period)
+        self.param_freq = dict(comps_obj.Frequency)
+        self.param_conv = dict(comps_obj.Drop_outliers_until_convergence)
+        self.param_unlevered = dict(comps_obj.Unlevered)
         self.btn_run.setDisabled(False)
+        self.btn_select_file.setEnabled(True)
+        self.btn_select_json.setEnabled(True)
+        self.btn_download.setEnabled(True)
+        self.btn_save_json.setEnabled(True)
         self.status_lbl.setVisible(False)
-        self.render_all_tabs()
-        self.results_tabs.setVisible(True)
+        self.render_all_tabs(tab)
+        self.results_scroll.setVisible(True)
 
     def on_analysis_error(self, err_msg):
         self.btn_run.setDisabled(False)
+        self.btn_select_file.setEnabled(True)
+        self.btn_select_json.setEnabled(True)
+        self.btn_download.setDisabled(True)
+        self.btn_save_json.setDisabled(True)
         t = TRANSLATIONS[self.language]
         self.status_lbl.setText(t["error_run"].format(err_msg))
         self.status_lbl.setStyleSheet("font-weight: 600; color: #dc2626;")
         self.status_lbl.setVisible(True)
-        self.results_tabs.setVisible(False)
+        self.results_scroll.setVisible(False)
 
-    def render_all_tabs(self):
+    def render_all_tabs(self, tab=None):
         if not self.comps_analysis_object:
             return
 
-        t = TRANSLATIONS[self.language]
-        current_index = max(0, self.results_tabs.currentIndex())
-        self.results_tabs.clear()
+        current_index = max(0, self.results_tabs.currentIndex() if tab is None else tab)
+        with QSignalBlocker(self.results_tabs):
+            while self.results_tabs.count():
+                old_tab = self.results_tabs.widget(0)
+                self.results_tabs.removeTab(0)
+                old_tab.deleteLater()
 
-        # Tab 1: Comps Analysis Workspace
-        comps_tab = QWidget()
-        self.render_comps_tab(comps_tab)
-        self.results_tabs.addTab(comps_tab, "Comps Analysis" if self.language == "English" else "ניתוח השוואתי")
+            comps_tab = QWidget()
+            self.render_comps_tab(comps_tab)
+            self.results_tabs.addTab(comps_tab, "Dashboard" if self.language == "English" else "לוח תוצאות")
+            for company in self.comps_analysis_object.Comps_list:
+                self.results_tabs.addTab(QWidget(), str(company.Symbol))
+            self.results_tabs.setCurrentIndex(min(current_index, self.results_tabs.count() - 1))
+        self.load_company_tab(self.results_tabs.currentIndex())
 
-        # Tab 2 to N: Comparable company details
-        for company in self.comps_analysis_object.Comps_list:
-            company_tab = QWidget()
-            self.render_company_details_tab(company_tab, company)
-            self.results_tabs.addTab(company_tab, f"{company.Symbol}")
-
-        self.results_tabs.setCurrentIndex(min(current_index, self.results_tabs.count() - 1))
+    def load_company_tab(self, index):
+        if index > 0:
+            tab = self.results_tabs.widget(index)
+            if tab.layout() is None:
+                self.render_company_details_tab(tab, self.comps_analysis_object.Comps_list[index - 1])
 
     # Helper function to populate read-only QTableWidget with Pandas DataFrame
     def populate_table_widget(self, table_widget, df, hide_index=False):
@@ -601,247 +551,202 @@ class CompsAnalysisPage(QWidget):
 
     def render_comps_tab(self, tab):
         t = TRANSLATIONS[self.language]
-        is_rtl = (self.language == "Hebrew")
-        
-        # Initialize default settings in session state if needed
-        # We read/write settings from the PySide window controls directly.
-        # Check which statistic is active. Let's store current parameters on the class.
-        if not hasattr(self, "selected_stat"):
-            self.selected_stat = "vol"
-            self.param_outliers = {
-                "vol": "3 Std Dev Outliers",
-                "beta": "3 Std Dev Outliers"
-            }
-            self.param_period = {
-                "vol": "3 Years",
-                "beta": "3 Years"
-            }
-            self.param_freq = {
-                "vol": "Daily",
-                "beta": "Daily"
-            }
-            self.param_conv = {
-                "vol": self.comps_analysis_object.Drop_outliers_until_convergence["vol"],
-                "beta": self.comps_analysis_object.Drop_outliers_until_convergence["beta"]
-            }
-            self.param_unlevered = {
-                "vol": self.comps_analysis_object.Unlevered["vol"],
-                "beta": self.comps_analysis_object.Unlevered["beta"]
-            }
-
+        hebrew = self.language == "Hebrew"
+        self.dashboard_labels = (
+            ("ממוצע", "חציון", "חברות עם נתון", "השוואת חברות", "הגדרות חישוב",
+             "תנודתיות", "בטא", "ללא מינוף", "אין נתונים זמינים לפי ההגדרות שנבחרו.")
+            if hebrew else
+            ("Mean", "Median", "Peers with estimates", "Peer comparison", "Calculation settings",
+             "Volatility", "Beta", "Unlevered", "No estimates are available for these settings.")
+        )
+        mean, median, coverage, chart_title, settings_title, vol, beta, _, _ = self.dashboard_labels
         layout = QVBoxLayout(tab)
-        layout.setSpacing(20)
+        layout.setContentsMargins(20, 16, 20, 20)
+        layout.setSpacing(14)
 
-        # Recalculate parameters to match current selection
-        stat_obj = (self.comps_analysis_object.Comps_volatility 
-                    if self.selected_stat == "vol" 
-                    else self.comps_analysis_object.Comps_beta)
+        headline = QHBoxLayout()
+        self.dashboard_title = QLabel()
+        self.dashboard_title.setWordWrap(True)
+        self.dashboard_title.setStyleSheet("font-size: 23px; font-weight: 700; color: #142642;")
+        headline.addWidget(self.dashboard_title, 1)
+        statistic = QComboBox()
+        statistic.addItem(vol, "vol")
+        statistic.addItem(beta, "beta")
+        statistic.setCurrentIndex(statistic.findData(self.selected_stat))
+        statistic.currentIndexChanged.connect(lambda: self.on_stat_changed(statistic.currentData()))
+        headline.addWidget(statistic)
+        settings = QPushButton(settings_title)
+        settings.setObjectName("ActionBtn")
+        settings.setCheckable(True)
+        headline.addWidget(settings)
+        layout.addLayout(headline)
 
-        # 1. PARAMETERS CONTROLS FRAME
+        self.dashboard_context = QLabel()
+        self.dashboard_context.setObjectName("PageSubtitle")
+        self.dashboard_context.setWordWrap(True)
+        layout.addWidget(self.dashboard_context)
+
         param_frame = QFrame()
-        param_frame.setStyleSheet("background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px;")
-        param_layout = QVBoxLayout(param_frame)
-        param_layout.setSpacing(10)
-
-        param_title = QLabel(t["param_box"])
-        param_title.setStyleSheet("font-weight: bold; font-size: 14px; color: #1e293b;")
-        param_layout.addWidget(param_title)
-
-        grid_layout = QHBoxLayout()
-        grid_layout.setSpacing(12)
-
-        # Combo Statistic
-        vbox_stat = QVBoxLayout()
-        vbox_stat.addWidget(QLabel(t["stat_lbl"]))
-        cb_stat = QComboBox()
-        cb_stat.addItems(["vol", "beta"])
-        cb_stat.setCurrentText(self.selected_stat)
-        cb_stat.currentTextChanged.connect(self.on_stat_changed)
-        vbox_stat.addWidget(cb_stat)
-        grid_layout.addLayout(vbox_stat)
-
-        # Combo Outliers
-        vbox_out = QVBoxLayout()
-        vbox_out.addWidget(QLabel(t["outliers_lbl"]))
-        cb_out = QComboBox()
-        cb_out.addItems(["3 Std Dev Outliers", "2.5 Std Dev Outliers", "2 Std Dev Outliers", "1.5 Std Dev Outliers", "No Outliers"])
-        cb_out.setCurrentText(self.param_outliers[self.selected_stat])
-        cb_out.currentTextChanged.connect(lambda txt: self.on_param_changed("outliers", txt))
-        vbox_out.addWidget(cb_out)
-        grid_layout.addLayout(vbox_out)
-
-        # Combo Period
-        vbox_per = QVBoxLayout()
-        vbox_per.addWidget(QLabel(t["period_lbl"]))
-        cb_per = QComboBox()
-        cb_per.addItems(["1 Years", "2 Years", "3 Years", "4 Years", "5 Years"])
-        cb_per.setCurrentText(self.param_period[self.selected_stat])
-        cb_per.currentTextChanged.connect(lambda txt: self.on_param_changed("period", txt))
-        vbox_per.addWidget(cb_per)
-        grid_layout.addLayout(vbox_per)
-
-        # Combo Freq
-        vbox_fr = QVBoxLayout()
-        vbox_fr.addWidget(QLabel(t["freq_lbl"]))
-        cb_fr = QComboBox()
-        cb_fr.addItems(["Daily", "Weekly", "Monthly"])
-        cb_fr.setCurrentText(self.param_freq[self.selected_stat])
-        cb_fr.currentTextChanged.connect(lambda txt: self.on_param_changed("frequency", txt))
-        vbox_fr.addWidget(cb_fr)
-        grid_layout.addLayout(vbox_fr)
-
-        # Checkbox drop convergence
-        chk_conv = QCheckBox(t["drop_conv_lbl"])
-        chk_conv.setChecked(self.param_conv[self.selected_stat])
-        chk_conv.toggled.connect(lambda checked: self.on_param_changed("conv", checked))
-        grid_layout.addWidget(chk_conv, alignment=Qt.AlignmentFlag.AlignBottom)
-
-        # Checkbox unlevered
-        chk_unlev = QCheckBox(t["unlevered_lbl"])
-        chk_unlev.setChecked(self.param_unlevered[self.selected_stat])
-        chk_unlev.toggled.connect(lambda checked: self.on_param_changed("unlevered", checked))
-        grid_layout.addWidget(chk_unlev, alignment=Qt.AlignmentFlag.AlignBottom)
-
-        param_layout.addLayout(grid_layout)
+        param_frame.setObjectName("CompsSettings")
+        param_frame.setStyleSheet(
+            "#CompsSettings { background: white; border: 1px solid #dbe4ef; border-radius: 10px; }"
+        )
+        grid = QGridLayout(param_frame)
+        grid.setContentsMargins(14, 12, 14, 12)
+        self.setting_controls = {}
+        for column, (key, label, options) in enumerate((
+            ("outliers", "outliers_lbl", ["3 Std Dev Outliers", "2.5 Std Dev Outliers", "2 Std Dev Outliers", "1.5 Std Dev Outliers", "No Outliers"]),
+            ("period", "period_lbl", [f"{years} Years" for years in range(1, 6)]),
+            ("frequency", "freq_lbl", ["Daily", "Weekly", "Monthly"]),
+        )):
+            control = QComboBox()
+            control.addItems(options)
+            control.currentTextChanged.connect(lambda value, key=key: self.on_param_changed(key, value))
+            grid.addWidget(QLabel(t[label]), 0, column)
+            grid.addWidget(control, 1, column)
+            self.setting_controls[key] = control
+        for column, (key, label) in enumerate((("conv", "drop_conv_lbl"), ("unlevered", "unlevered_lbl"))):
+            control = QCheckBox(t[label])
+            control.toggled.connect(lambda value, key=key: self.on_param_changed(key, value))
+            grid.addWidget(control, 2 + column, 0, 1, 3)
+            self.setting_controls[key] = control
+        param_frame.hide()
+        settings.toggled.connect(param_frame.setVisible)
         layout.addWidget(param_frame)
 
-        # 2. COMPARABLE COMPANIES SELECTION GRID (Meta_df + Stat_df)
-        grid_title = QLabel(t["comps_list_title"])
-        grid_title.setStyleSheet("font-weight: bold; font-size: 14px; color: #1e293b; margin-top: 10px;")
-        layout.addWidget(grid_title)
+        metrics = QHBoxLayout()
+        self.metric_values = []
+        for title in (mean, median, coverage):
+            card = QFrame()
+            card.setObjectName("CompsMetric")
+            card.setStyleSheet("#CompsMetric { background: #eef4ff; border: 1px solid #dbe7fa; border-radius: 10px; }")
+            card_layout = QVBoxLayout(card)
+            card_layout.setContentsMargins(16, 10, 16, 10)
+            card_layout.addWidget(QLabel(title))
+            value = QLabel()
+            value.setStyleSheet("font-size: 29px; font-weight: 700; color: #163969;")
+            card_layout.addWidget(value)
+            self.metric_values.append(value)
+            metrics.addWidget(card, 1)
+        layout.addLayout(metrics)
 
-        combined_df = pd.concat([stat_obj.Meta_df, stat_obj.Stat_df], axis=1)
+        chart_heading = QLabel(chart_title)
+        chart_heading.setObjectName("SectionHeader")
+        layout.addWidget(chart_heading)
+        self.chart_panel = QFrame()
+        self.chart_panel.setObjectName("CompsChartPanel")
+        self.chart_panel.setStyleSheet("#CompsChartPanel { background: white; border: 1px solid #dbe4ef; border-radius: 10px; }")
+        self.chart_layout = QGridLayout(self.chart_panel)
+        self.chart_layout.setContentsMargins(16, 12, 16, 12)
+        self.chart_layout.setHorizontalSpacing(16)
+        self.chart_layout.setVerticalSpacing(8)
+        self.chart_layout.setColumnStretch(1, 1)
+        layout.addWidget(self.chart_panel)
 
+        peers_heading = QLabel(t["comps_list_title"])
+        peers_heading.setObjectName("SectionHeader")
+        layout.addWidget(peers_heading)
         self.comps_table = QTableWidget()
-        self.comps_table.setRowCount(combined_df.shape[0])
-        self.comps_table.setColumnCount(combined_df.shape[1] + 1) # +1 for Checkbox column at index 0
-
-        # Define headers
-        headers = ["Comparable" if self.language == "English" else "השוואתי"] + list(combined_df.columns)
-        self.comps_table.setHorizontalHeaderLabels(headers)
-
-        for r_idx, ticker in enumerate(combined_df.index):
-            # Checkbox column
-            chk = QCheckBox()
-            chk.setChecked(bool(combined_df.loc[ticker, "Comperable"]))
-            # We connect toggled signal using lambda with symbol
-            chk.toggled.connect(lambda state, sym=ticker: self.on_comp_toggled(sym, state))
-            
-            cell_widget = QWidget()
-            ch_lay = QHBoxLayout(cell_widget)
-            ch_lay.addWidget(chk)
-            ch_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            ch_lay.setContentsMargins(0, 0, 0, 0)
-            self.comps_table.setCellWidget(r_idx, 0, cell_widget)
-
-            # Rest of details
-            for c_idx, col_name in enumerate(combined_df.columns):
-                val = combined_df.loc[ticker, col_name]
-                if pd.isna(val):
-                    text = ""
-                elif isinstance(val, (int, float)):
-                    if col_name in ["EV", "Net_debt"]:
-                        text = f"{val:,.0f}"
-                    elif col_name in ["Leverage", "Tax"]:
-                        text = f"{val:.2f}"
-                    else:
-                        text = f"{val:.4f}"
-                else:
-                    text = str(val)
-                item = QTableWidgetItem(text)
-                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                self.comps_table.setItem(r_idx, c_idx + 1, item)
-
-        self.comps_table.verticalHeader().setVisible(True)
-        self.comps_table.setVerticalHeaderLabels(list(combined_df.index))
-        self.comps_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        self.comps_table.setStyleSheet("background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px;")
-        self.comps_table.setMaximumHeight(200)
+        self.comps_table.setAlternatingRowColors(True)
+        self.comps_table.setStyleSheet(
+            "QTableWidget { background: white; alternate-background-color: #f1f5f9; color: #142642; font-size: 14px; }"
+            "QHeaderView::section { padding: 6px; background: #e8eff8; color: #142642; }"
+        )
         layout.addWidget(self.comps_table)
+        layout.addStretch()
+        self.sync_dashboard_settings()
+        self.refresh_dashboard(self.active_statistic())
 
-        # 3. SPLIT RESULTS SECTION (Tables left, Chart right)
-        split_layout = QHBoxLayout()
-        split_layout.setSpacing(20)
+    def active_statistic(self):
+        analysis = self.comps_analysis_object
+        return analysis.Comps_volatility if self.selected_stat == "vol" else analysis.Comps_beta
 
-        # Left split: Summary and Analysis tables
-        tables_lay = QVBoxLayout()
-        tables_lay.setSpacing(16)
+    def sync_dashboard_settings(self):
+        values = {
+            "outliers": self.param_outliers, "period": self.param_period, "frequency": self.param_freq,
+            "conv": self.param_conv, "unlevered": self.param_unlevered,
+        }
+        for key, control in self.setting_controls.items():
+            with QSignalBlocker(control):
+                value = values[key][self.selected_stat]
+                if isinstance(control, QComboBox):
+                    control.setCurrentText(value)
+                else:
+                    control.setChecked(value)
 
-        sum_title = QLabel(t["summary_tbl_title"])
-        sum_title.setStyleSheet("font-weight: bold; color: #334155;")
-        tables_lay.addWidget(sum_title)
-        
-        self.summary_table = QTableWidget()
-        self.summary_table.setStyleSheet("background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px;")
-        self.populate_table_widget(self.summary_table, stat_obj.Summary_df, hide_index=False)
-        self.summary_table.setMaximumHeight(150)
-        tables_lay.addWidget(self.summary_table)
+    def refresh_dashboard(self, stat_obj):
+        _, _, _, _, _, vol, beta, unlevered, empty = self.dashboard_labels
+        name = "Volatility" if self.selected_stat == "vol" else "Beta"
+        column = f"Unlevered {name}" if stat_obj.Unlevered else name
+        display_name = vol if self.selected_stat == "vol" else beta
+        if stat_obj.Unlevered:
+            display_name = f"{display_name} {unlevered}" if self.language == "Hebrew" else f"{unlevered} {display_name}"
+        self.dashboard_title.setText(display_name)
+        self.dashboard_context.setText("  ·  ".join(filter(None, (
+            stat_obj.Main_company, f"{stat_obj.Analysis_date:%d/%m/%Y}", stat_obj.Period, stat_obj.Frequency,
+        ))))
 
-        an_title = QLabel(t["analysis_tbl_title"])
-        an_title.setStyleSheet("font-weight: bold; color: #334155;")
-        tables_lay.addWidget(an_title)
-        
-        self.analysis_table = QTableWidget()
-        self.analysis_table.setStyleSheet("background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px;")
-        self.populate_table_widget(self.analysis_table, stat_obj.Analysis_df, hide_index=False)
-        self.analysis_table.setMaximumHeight(180)
-        tables_lay.addWidget(self.analysis_table)
-        
-        split_layout.addLayout(tables_lay, 2)
+        values = pd.to_numeric(stat_obj.Stat_df[column], errors="coerce").replace([float("inf"), -float("inf")], float("nan")).dropna()
+        values = values.sort_values(ascending=False, kind="stable")
+        value_format = "{:.1%}" if self.selected_stat == "vol" else "{:.2f}"
+        included = int(stat_obj.Meta_df["Comperable"].sum())
+        metrics = (
+            value_format.format(values.mean()) if len(values) else "?",
+            value_format.format(values.median()) if len(values) else "?",
+            f"{len(values)} / {included}",
+        )
+        for label, value in zip(self.metric_values, metrics):
+            label.setText(value)
 
-        # Right split: Dynamic Bar Chart
-        chart_lay = QVBoxLayout()
-        chart_lay.setSpacing(8)
-        
-        chart_title = QLabel(t["chart_title"])
-        chart_title.setStyleSheet("font-weight: bold; color: #334155;")
-        chart_lay.addWidget(chart_title)
+        while self.chart_layout.count():
+            self.chart_layout.takeAt(0).widget().deleteLater()
+        if values.empty:
+            self.chart_layout.addWidget(QLabel(empty), 0, 0, 1, 3)
+        else:
+            low, high = min(0, values.min()), max(0, values.max())
+            for row, (ticker, value) in enumerate(values.items()):
+                name_label = QLabel(str(stat_obj.Meta_df.at[ticker, "Name"]))
+                name_label.setWordWrap(True)
+                name_label.setMaximumWidth(320)
+                name_label.setToolTip(f"{name_label.text()} ({ticker})")
+                name_label.setStyleSheet("font-size: 15px; color: #243952;")
+                self.chart_layout.addWidget(name_label, row, 0)
+                self.chart_layout.addWidget(PeerValueBar(value, low, high), row, 1)
+                label = QLabel(value_format.format(value))
+                label.setStyleSheet("font-size: 15px; font-weight: 700; color: #142642;")
+                self.chart_layout.addWidget(label, row, 2)
 
-        self.chart_lbl = ResizableImageLabel()
-        self.chart_lbl.setStyleSheet("border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff; padding: 10px;")
-        self.chart_lbl.setMinimumSize(600, 450)
-        self.refresh_chart(stat_obj)
-        chart_lay.addWidget(self.chart_lbl)
+        metadata = stat_obj.Meta_df.drop(columns="Comperable").copy()
+        detail = pd.concat([metadata, stat_obj.Stat_df], axis=1)
+        priority = ["Name", column]
+        detail = detail.reindex(columns=priority + [key for key in detail.columns if key not in priority])
+        detail.insert(0, "Include" if self.language == "English" else "כלול", "")
+        for key in stat_obj.Stat_df.columns:
+            detail[key] = pd.to_numeric(detail[key], errors="coerce").map(
+                lambda value: value_format.format(value) if pd.notna(value) else "?"
+            )
+        scroll_position = self.comps_table.horizontalScrollBar().value()
+        self.populate_table_widget(self.comps_table, detail)
+        for row, ticker in enumerate(detail.index):
+            checkbox = QCheckBox()
+            checkbox.setAccessibleName(str(ticker))
+            checkbox.setChecked(bool(stat_obj.Meta_df.at[ticker, "Comperable"]))
+            checkbox.toggled.connect(lambda checked, ticker=ticker: self.on_comp_toggled(ticker, checked))
+            cell = QWidget()
+            cell_layout = QHBoxLayout(cell)
+            cell_layout.setContentsMargins(0, 0, 0, 0)
+            cell_layout.addWidget(checkbox, alignment=Qt.AlignmentFlag.AlignCenter)
+            self.comps_table.setCellWidget(row, 0, cell)
+        header = self.comps_table.horizontalHeader()
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.comps_table.verticalHeader().setDefaultSectionSize(34)
+        self.comps_table.setFixedHeight(42 + 34 * min(len(detail), 10))
+        self.comps_table.horizontalScrollBar().setValue(scroll_position)
 
-        split_layout.addLayout(chart_lay, 3)
-        layout.addLayout(split_layout)
-
-        # 4. ACTION BUTTONS ROW (Download Excel / Save JSON)
-        actions_lay = QHBoxLayout()
-        actions_lay.setSpacing(16)
-
-        btn_download = QPushButton(t["download_xlsx"])
-        btn_download.setObjectName("ActionBtn")
-        btn_download.setStyleSheet("background-color: #10b981; color: #ffffff; font-weight: bold; min-height: 38px; border-color: #059669;")
-        btn_download.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_download.clicked.connect(self.save_excel_file)
-        actions_lay.addWidget(btn_download)
-
-        btn_save_json = QPushButton(t["save_json"])
-        btn_save_json.setObjectName("ActionBtn")
-        btn_save_json.setStyleSheet("background-color: #4f46e5; color: #ffffff; font-weight: bold; min-height: 38px; border-color: #4338ca;")
-        btn_save_json.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_save_json.clicked.connect(self.save_json_file)
-        actions_lay.addWidget(btn_save_json)
-
-        layout.addLayout(actions_lay)
-
-    def refresh_chart(self, stat_obj):
-        try:
-            # We call plot_flag_comps_chart(return_buffer=True)
-            img_buf = stat_obj.plot_flag_comps_chart(return_buffer=True, res_increase=2.5, height=7)
-            if img_buf:
-                img_data = img_buf.getvalue()
-                qimg = QImage.fromData(img_data)
-                pixmap = QPixmap.fromImage(qimg)
-                self.chart_lbl.setPixmap(pixmap)
-        except Exception as e:
-            self.chart_lbl.setText(f"Error rendering chart: {str(e)}")
-
-    def on_stat_changed(self, text):
-        self.selected_stat = text
-        self.recalculate_statistic()
+    def on_stat_changed(self, statistic):
+        self.selected_stat = statistic
+        self.sync_dashboard_settings()
+        self.refresh_dashboard(self.active_statistic())
 
     def on_param_changed(self, param_key, value):
         if self.updating_params:
@@ -901,137 +806,159 @@ class CompsAnalysisPage(QWidget):
             stat_obj.Summary_df = stat_obj.get_summary_table()
 
             # Refresh display widgets
-            self.populate_table_widget(self.summary_table, stat_obj.Summary_df, hide_index=False)
-            self.populate_table_widget(self.analysis_table, stat_obj.Analysis_df, hide_index=False)
-            self.refresh_chart(stat_obj)
+            self.refresh_dashboard(stat_obj)
         finally:
             self.updating_params = False
 
     def render_company_details_tab(self, tab, company: Company):
         t = TRANSLATIONS[self.language]
-        is_rtl = (self.language == "Hebrew")
-        align_plain = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute if is_rtl else Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute
-
-        layout = QVBoxLayout(tab)
+        layout = QHBoxLayout(tab)
+        layout.setContentsMargins(20, 18, 20, 20)
         layout.setSpacing(16)
+        left = QVBoxLayout()
+        left.setSpacing(12)
+        right = QVBoxLayout()
+        right.setSpacing(12)
+        layout.addLayout(left, 58)
+        layout.addLayout(right, 42)
 
-        # Company Title header
-        header = QLabel(f"<b>{company.Name}</b> &nbsp;({company.Symbol})")
-        header.setStyleSheet("font-size: 20px; color: #0f172a;")
-        header.setAlignment(align_plain)
-        layout.addWidget(header)
+        profile = QFrame()
+        profile.setObjectName("CompanyProfile")
+        profile.setStyleSheet("""
+            #CompanyProfile { background: #ffffff; border: 1px solid #dbe4ef; border-radius: 12px; }
+            #CompanyProfile QLabel { color: #334155; font-size: 15px; }
+        """)
+        profile_layout = QVBoxLayout(profile)
+        profile_layout.setContentsMargins(18, 14, 18, 14)
+        profile_layout.setSpacing(8)
 
-        # Description text wrapped in RTL/LTR paragraphs
-        dir_attr = "rtl" if is_rtl else "ltr"
-        align_css = "right" if is_rtl else "left"
-        desc_text = company.Description or "No description available."
-        html_paragraphs = [f'<p align="{align_css}" dir="{dir_attr}" style="margin: 0 0 10px 0; line-height: 1.5;">{p.strip()}</p>' for p in desc_text.split('\n') if p.strip()]
-        desc_html = f'<div align="{align_css}" dir="{dir_attr}">{"".join(html_paragraphs)}</div>'
+        title = QLabel(company.Name or str(company.Symbol))
+        title.setTextFormat(Qt.TextFormat.PlainText)
+        title.setWordWrap(True)
+        title.setStyleSheet("font-size: 26px; font-weight: 700; color: #142642;")
+        profile_layout.addWidget(title)
 
-        desc_box = QLabel(desc_html)
-        desc_box.setObjectName("CompanyDescriptionBox")
-        desc_box.setWordWrap(True)
-        desc_box.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
-        desc_box.setAlignment(Qt.AlignmentFlag.AlignTop | (Qt.AlignmentFlag.AlignRight if is_rtl else Qt.AlignmentFlag.AlignLeft))
-        layout.addWidget(desc_box)
+        identity = QLabel("  |  ".join(str(value) for value in (
+            company.Symbol, company.Industry, company.Exchange, company.Country, company.Currency
+        ) if pd.notna(value) and value))
+        identity.setTextFormat(Qt.TextFormat.PlainText)
+        identity.setWordWrap(True)
+        profile_layout.addWidget(identity)
 
-        # Website
-        web_lbl = QLabel(f"<b>{t['website']}:</b> <a href='{company.Website}'>{company.Website}</a>" if company.Website else "")
-        web_lbl.setOpenExternalLinks(True)
-        web_lbl.setAlignment(align_plain)
-        layout.addWidget(web_lbl)
+        tax = f"{company.Tax_rate:.2%}" if pd.notna(company.Tax_rate) else "—"
+        leverage = f"{company.Leverage:.2%}" if pd.notna(company.Leverage) else "—"
+        facts = QLabel(f"{t['leverage']}  {leverage}   |   {t['tax_rate']}  {tax}")
+        profile_layout.addWidget(facts)
+        if isinstance(company.Website, str) and company.Website.lower().startswith(("https://", "http://")):
+            website = QLabel(f'<a href="{escape(company.Website)}">{t["website"]}</a>')
+            website.setOpenExternalLinks(True)
+            profile_layout.addWidget(website)
+        if isinstance(company.Description, str) and company.Description.strip():
+            description = QLabel(company.Description)
+            description.setTextFormat(Qt.TextFormat.PlainText)
+            description.setWordWrap(True)
+            description.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            profile_layout.addWidget(description)
+        profile_layout.addStretch()
+        profile_scroll = QScrollArea()
+        profile_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        profile_scroll.setWidgetResizable(True)
+        profile_scroll.setMinimumHeight(150)
+        profile_scroll.setWidget(profile)
+        left.addWidget(profile_scroll, 1)
 
-        # Profile grid info card
-        profile_layout = QHBoxLayout()
-        profile_layout.setSpacing(12)
+        chart_panel = QWidget()
+        chart_layout = QVBoxLayout(chart_panel)
+        chart_layout.setContentsMargins(0, 0, 0, 0)
+        chart_layout.setSpacing(8)
+        heading = QLabel(t["hist_chart_title"])
+        heading.setObjectName("SectionHeader")
+        chart_layout.addWidget(heading)
+        chart = ResizableImageLabel()
+        chart.setObjectName("CompanyHistoricalChart")
+        chart.setMinimumHeight(235)
+        chart.setStyleSheet("#CompanyHistoricalChart { background: white; border: 1px solid #dbe4ef; border-radius: 12px; }")
+        chart_layout.addWidget(chart, 1)
+        left.addWidget(chart_panel, 1)
 
-        # Helper to create mini card widget
-        def create_mini_card(title, value):
-            card = QFrame()
-            card.setStyleSheet("background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px;")
-            cl = QVBoxLayout(card)
-            cl.setSpacing(4)
-            t_lbl = QLabel(title)
-            t_lbl.setStyleSheet("font-size: 11px; font-weight: bold; color: #64748b; text-transform: uppercase;")
-            t_lbl.setAlignment(align_plain)
-            v_lbl = QLabel(value)
-            v_lbl.setStyleSheet("font-size: 14px; font-weight: bold; color: #0f172a;")
-            v_lbl.setAlignment(align_plain)
-            cl.addWidget(t_lbl)
-            cl.addWidget(v_lbl)
-            return card
-
-        profile_layout.addWidget(create_mini_card(t["industry"], str(company.Industry)))
-        profile_layout.addWidget(create_mini_card(t["tax_rate"], f"{company.Tax_rate * 100:.2f}%" if company.Tax_rate else "0.00%"))
-        profile_layout.addWidget(create_mini_card(t["exchange"], str(company.Exchange)))
-        profile_layout.addWidget(create_mini_card(t["country"], str(company.Country)))
-        profile_layout.addWidget(create_mini_card(t["currency"], str(company.Currency)))
-        profile_layout.addWidget(create_mini_card(t["leverage"], f"{company.Leverage:.2f}" if company.Leverage else "0.00"))
-        layout.addLayout(profile_layout)
-
-        # Split Balance Sheet / Income Statement and Plot
-        split_lay = QHBoxLayout()
-        split_lay.setSpacing(20)
-
-        # Left split: Tables
-        tables_lay = QVBoxLayout()
-        tables_lay.setSpacing(12)
-
-        bs_title = QLabel(t["balance_sheet"])
-        bs_title.setStyleSheet("font-weight: bold; color: #334155;")
-        tables_lay.addWidget(bs_title)
-        
-        bs_table = QTableWidget()
-        bs_table.setStyleSheet("background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px;")
-        self.populate_table_widget(bs_table, company.Balance_sheet, hide_index=False)
-        tables_lay.addWidget(bs_table)
-
-        is_title = QLabel(t["income_statement"])
-        is_title.setStyleSheet("font-weight: bold; color: #334155;")
-        tables_lay.addWidget(is_title)
-        
-        is_table = QTableWidget()
-        is_table.setStyleSheet("background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px;")
-        self.populate_table_widget(is_table, company.Income_statement, hide_index=False)
-        tables_lay.addWidget(is_table)
-
-        split_lay.addLayout(tables_lay, 2)
-
-        # Right split: Historical stat chart
-        chart_lay = QVBoxLayout()
-        chart_lay.setSpacing(8)
-        
-        chart_title = QLabel(t["hist_chart_title"])
-        chart_title.setStyleSheet("font-weight: bold; color: #334155;")
-        chart_lay.addWidget(chart_title)
-
-        hist_chart_lbl = ResizableImageLabel()
-        hist_chart_lbl.setStyleSheet("border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff; padding: 10px;")
-        hist_chart_lbl.setMinimumSize(600, 500)
-        
-        try:
-            # We fetch using plot_stat_df(return_buffer=True)
-            stat_obj = company.Historical_volatility if self.selected_stat == "vol" else company.Historical_beta
-            img_buf = stat_obj.plot_stat_df(
-                return_buffer=True,
-                return_fig=False,
-                show_fig=False,
-                outliers_removal=self.param_outliers[self.selected_stat],
-                height=900,
-                width=1500
+        statements_heading = QLabel(t["financial_statements"])
+        statements_heading.setObjectName("SectionHeader")
+        right.addWidget(statements_heading)
+        statements = QTabWidget()
+        for label, data in ((t["balance_sheet"], company.Balance_sheet), (t["income_statement"], company.Income_statement)):
+            if data is None or data.empty:
+                empty = QLabel(t["no_statement"])
+                empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                statements.addTab(empty, label)
+                continue
+            table = QTableWidget()
+            table.setAlternatingRowColors(True)
+            table.setStyleSheet(
+                "QTableWidget { background: white; alternate-background-color: #f1f5f9; color: #142642; font-size: 14px; }"
+                "QHeaderView::section { padding: 6px; background: #e8eff8; color: #142642; }"
             )
-            if img_buf:
-                img_data = img_buf.getvalue()
-                qimg = QImage.fromData(img_data)
-                pixmap = QPixmap.fromImage(qimg)
-                hist_chart_lbl.setPixmap(pixmap)
-        except Exception as e:
-            hist_chart_lbl.setText(f"Error rendering historical chart: {str(e)}")
+            self.populate_table_widget(table, data)
+            table.horizontalHeader().setMinimumSectionSize(100)
+            table.verticalHeader().setDefaultSectionSize(30)
+            statements.addTab(table, label)
+        right.addWidget(statements, 1)
 
-        chart_lay.addWidget(hist_chart_lbl)
-        split_lay.addLayout(chart_lay, 3)
+        stat_obj = company.Historical_volatility if self.selected_stat == "vol" else company.Historical_beta
+        outliers = self.param_outliers[self.selected_stat]
+        preview_key = (str(company.Symbol), self.selected_stat, outliers)
+        preview_store = self.chart_previews
+        preview = preview_store.get(preview_key)
+        if preview:
+            chart.set_chart(QPixmap.fromImage(QImage.fromData(preview)))
+        timer = QTimer(chart)
+        timer.setSingleShot(True)
+        timer.setInterval(180)
+        rendered_size = None
 
-        layout.addLayout(split_lay)
+        def render_chart():
+            nonlocal rendered_size
+            size = chart.contentsRect().size()
+            if not chart.isVisible() or size.isEmpty() or size == rendered_size:
+                return
+            rendered_size = size
+            if preview_key in preview_store and not chart.chart_pixmap.isNull():
+                ratio = chart.chart_pixmap.width() / chart.chart_pixmap.height()
+                if abs(ratio / (size.width() / size.height()) - 1) < .25:
+                    return
+            try:
+                figure = stat_obj.plot_stat_df(
+                    return_fig=True, show_fig=False, outliers_removal=outliers,
+                    height=max(260, size.height()), width=max(360, size.width()),
+                )
+                if size.width() >= 850:
+                    figure.update_layout(
+                        xaxis_domain=[0, 0.47], xaxis2_domain=[0.56, 1],
+                        yaxis_domain=[0, 1], yaxis2_domain=[0, 1],
+                    )
+                    for annotation, center in zip(figure.layout.annotations, (0.235, 0.78)):
+                        annotation.update(x=center, y=1.02)
+                figure.update_layout(
+                    template="plotly_white", font=dict(size=14, color="#243952"),
+                    margin=dict(l=65, r=22, t=45, b=75),
+                    legend=dict(orientation="h", x=0, y=-0.18),
+                )
+                figure.update_annotations(font_size=15)
+                png = figure.to_image(format="png", scale=1.5)
+                pixmap = QPixmap.fromImage(QImage.fromData(png))
+                if pixmap.isNull():
+                    raise ValueError(t["chart_unavailable"])
+                chart.setText("")
+                chart.setToolTip("")
+                chart.set_chart(pixmap)
+                preview_store[preview_key] = png
+            except Exception as error:
+                chart.set_chart(QPixmap())
+                chart.setText(t["chart_unavailable"])
+                chart.setToolTip(str(error))
+
+        chart.resized.connect(timer.start)
+        timer.timeout.connect(render_chart)
+        timer.start()
 
     def save_excel_file(self):
         if not self.comps_analysis_object:
