@@ -31,6 +31,12 @@ Excel uploads are parsed as soon as you select them. A workspace can save the pr
 
 ## Comps Analysis
 
+Use **Comps Lookup** in the sidebar to explore FactSet industry groups before choosing peers. Expand categories in the left-hand tree and select a group at any level to read its full description in the details panel.
+
+After running Comps Analysis, open **Ratios & Multiples** and select a metric, reporting window, and comparison mode. The dashboard gives each included peer one vote, using either its median or its latest reported period. Use the checkboxes to choose peers for this dashboard and **Export Observations CSV** to save the period values and their status. Check that the reporting basis is comparable across peers before using the summary.
+
+To get a suggestion, click **Suggest RBIC Match** in the **Let AI find a matching sector** card. Review the company information carried over from Company Search, or enter your own business description and revenue mix. Click **Suggest Match** to send the reviewed text to Gemini. The result and rationale stay in the card while you browse and are saved with the workspace. Click **Show in Tree** to return to the suggested group.
+
 1. Open **Comps Analysis**. Set the valuation date for a new Excel-based analysis in **Engagement Details**.
 2. Choose the source that matches your data.
 
@@ -41,7 +47,7 @@ Excel uploads are parsed as soon as you select them. A workspace can save the pr
    | **Get FactSet Data** | Placeholder for a future integration. |
 
 3. Click **Run Comps Analysis**. The **Dashboard** shows the mean, median, number of included peers with an estimate, and the comparison chart. Use the selector to switch between **Volatility** and **Beta**.
-4. Open **Calculation settings** to change the lookback, frequency, outlier handling, or leverage adjustment. The app uses placeholder tax inputs for unlevered beta, so check those assumptions before using the result.
+4. Open **Calculation settings** to change the lookback, frequency, outlier handling, or leverage adjustment. For new runs, each peer gets the latest available corporate tax rate for its country at or before the valuation year. A peer with leverage and no matching rate has no unlevered beta estimate.
 5. Use the checkboxes in the peer table below the chart to control which companies contribute to the selected statistic. Open a company tab to see the profile above the chart and switch between **Balance Sheet** and **Income Statement** in the full-height panel beside it. Peers with insufficient price or benchmark history can have missing results.
 6. Click **Download Excel Report** to export the selected statistic. Switch statistics and export again if you need both. Choose different filenames to keep both reports. Use **Save Analysis to JSON** when you want to reopen the dataset and settings. Record the final peer selections in the report or workpapers, since the saved JSON does not store the inclusion checkboxes.
 

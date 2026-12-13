@@ -8,6 +8,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from CSCORE.Comps.comps import CompsAnalysis
 from CSCORE.Comps.dataset import CompsDataset
+from CSCORE.Estimations.beta_vol import HISTORICAL_STATISTICS_VERSION
 from services.gemini_service import JSON_TEMPLATE, MARKET_JSON_TEMPLATE
 from ui.engagement import EngagementDetails
 
@@ -30,6 +31,8 @@ def capture_workspace(window):
     state = {
         "version": VERSION,
         "page": window.content_stack.currentIndex(),
+        "rbic_path": window.rbic_page.selected_path(),
+        "rbic_recommendation": window.rbic_page.recommendation,
         "engagement": engagement,
         "company": research_state(window.search_page),
         "market": {
@@ -44,6 +47,7 @@ def capture_workspace(window):
             if comps.comps_analysis_object is not None else None,
             "statistic": getattr(comps, "selected_stat", "vol"),
             "tab": comps.results_tabs.currentIndex(),
+            "ratio_dashboard": comps.ratio_dashboard.snapshot() if comps.comps_analysis_object is not None else None,
         },
     }
     return state, dict(comps.chart_previews)
@@ -90,7 +94,10 @@ def open_workspace(path, window):
     if comps_state["language"] not in ("English", "Hebrew") or comps_state["statistic"] not in ("vol", "beta"):
         raise ValueError("The workspace has invalid comps settings.")
     dataset = CompsDataset.from_state(comps_state["dataset"]) if comps_state["dataset"] is not None else None
-    analysis = CompsAnalysis.from_json(json.dumps(comps_state["analysis"])) if comps_state["analysis"] is not None else None
+    saved_analysis = comps_state["analysis"]
+    analysis = CompsAnalysis.from_json(json.dumps(saved_analysis)) if saved_analysis is not None else None
+    if saved_analysis is not None and saved_analysis.get("statistics_version") != HISTORICAL_STATISTICS_VERSION:
+        previews = {}
 
     window.set_engagement(engagement, prefill=False)
     market = window.market_page
@@ -127,7 +134,15 @@ def open_workspace(path, window):
     comps.btn_save_json.setEnabled(False)
     comps.update_translations()
     if analysis is not None:
-        comps.on_analysis_success(analysis, statistic=comps_state["statistic"], previews=previews, tab=comps_state["tab"])
+        tab = comps_state["tab"]
+        if tab > 0 and "ratio_dashboard" not in comps_state:
+            tab += 1
+        comps.on_analysis_success(
+            analysis, statistic=comps_state["statistic"], previews=previews,
+            tab=tab, ratio_state=comps_state.get("ratio_dashboard"),
+        )
     else:
         comps.chart_previews = {}
+    window.rbic_page.select_path(state.get("rbic_path", []))
+    window.rbic_page.set_recommendation(state.get("rbic_recommendation"))
     window.switch_page(state["page"])

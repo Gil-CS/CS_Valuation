@@ -577,6 +577,7 @@ def plot_stat_df(
         },
     )
     stat_name = "Volatility" if statistic == "vol" else "Beta"
+    filter_title = "No outlier removal" if outliers_removal == "No Outliers" else outliers_removal + " removed"
 
     # Create figure with secondary y-axis
     fig = make_subplots(
@@ -584,7 +585,7 @@ def plot_stat_df(
         cols=1,
         subplot_titles=(
             "Cumulative Returns Over Time",
-            f"Historical {stat_name} by Period and Frequency, {outliers_removal} Removal",
+            f"Historical {stat_name} by Period and Frequency · {filter_title}",
         ),
         vertical_spacing=0.2,
         row_heights=[0.5, 0.5],  # Adjust the height ratio between the two plots
@@ -788,4 +789,3 @@ def multiple_claims_vs_firmvalue(CAP: pd.DataFrame,
         for i in range(i, charts_in_fig):
             ax = axs[i // 2, i % 2].axis('off')
         _ = plt.savefig(save_dir / f'claims_to_v_{j}.png', bbox_inches="tight", dpi=fig.dpi)
- 

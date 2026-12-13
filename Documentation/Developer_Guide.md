@@ -89,7 +89,7 @@ The runtime research prompts and schemas live in the Python service. [definition
 | `unlever_beta()`, `unlever_vol()` | Adjust beta using leverage and tax, and scale volatility by one minus leverage. |
 | `charts.flag_comps_chart()`, `time_series_plot()`, `plot_stat_df()` | Render peer comparisons and company statistic visualizations. |
 | `excel.write_CS_excel()`, `df_to_ws()`, `add_logo_to_ws_beginning()` | Assemble, populate, and brand openpyxl workbooks. |
-| `fetchers.get_tax_rates_from_CSDB()`, `get_flag_image_from_CSDB()`, `get_cs_logo()` | Load mocked country tax data, resolve local or fallback flags, and load bundled branding. |
+| `corporate_tax_rates_as_of()`, `get_flag_image_from_CSDB()`, `get_cs_logo()` | Load annual corporate tax rates from the bundled workbook, resolve local or fallback flags, and load bundled branding. |
 | Web `analyzeCompany()` | Run the browser app’s separate Gemini company-search flow with its own prompt and normalizers. |
 
 Other CSCORE entry points include `bsm_call()` and `bsm_put()` for analytical option pricing, `Call_binom()` and `ESOP_binom()` for tree models, `simulate_CIR_model()` and `simulate_Heston_model()` for simulation, `get_rf_curve()` for risk-free curves, and `run_model()` and `calc_cap_structure()` for capital-structure analysis. These are library modules outside the desktop navigation.
@@ -103,10 +103,12 @@ Other CSCORE entry points include `bsm_call()` and `bsm_put()` for analytical op
 | Yahoo Finance | Loads company metadata, quarterly financial statements, and requests five years of close prices for shares and benchmarks with an end date set to the analysis date. Exchange and country lookups are fixed and limited. The Yahoo path populates a field labeled `Net_debt` from Yahoo’s `totalDebt`; leverage uses that value divided by enterprise value. Metadata is taken from Yahoo’s current response. |
 | Excel input | The loader reads `Historical_prices`. The first nine columns are peer metadata, with the price, date, and benchmark blocks separated by spacer columns and sized by peer count. Each peer also needs a worksheet whose name matches its ticker. That profile sheet is parsed using fixed column positions. The bundled sample contains an output `Volatility` sheet. |
 | Comps JSON and report | JSON keeps the target, date, settings, underlying tables, and company objects serialized as data, including pandas tables in split orientation. Peer inclusion flags are absent from the snapshot. The Excel report contains the selected statistic’s tables and chart. |
-| CSDB and local assets | The current tax helper returns mock data. Other adapters are written for CSDB yield curves, FX, classifications, comps data, and risk premiums. The desktop comps charts and Excel branding use local assets or their built-in fallbacks. |
+| CSDB and local assets | Comps tax rates come from `resources/Comps utils/tax_rate_by_country.xlsx`. Each peer is matched by country, using the most recent populated year at or before the valuation year. Other adapters are written for CSDB yield curves, FX, classifications, comps data, and risk premiums. The desktop comps charts and Excel branding use local assets or their built-in fallbacks. |
 | Browser app | React, TypeScript, and Vite. Its service uses the configured `gemini-3-pro-preview` model ID. Vite substitutes the Gemini key into the client bundle, so anyone who can retrieve that bundle can access the key. |
 
 ## Maintaining and checking changes
+
+The desktop [Comps Lookup page](../ui/pages/rbic_page.py) uses [CSCORE’s RBIC loader](../CSCORE/Comps/rbic.py) to read the bundled workbook in `resources/RBIC tree`. Each selection is keyed by its RBIC code and ancestor path. Workspace files preserve the selected group.
 
 The workspace format is a versioned `.csw` ZIP archive with `session.json` and optional PNG chart previews. [ui/workspace.py](../ui/workspace.py) captures and restores the engagement, research, and comps pages. The archive stores pending comps data separately from completed results, and completed runs include cached historical statistic grids and separate peer inclusion flags for beta and volatility. The app writes workspace archives atomically and keeps its recovery copy in the OS local application-data folder.
 

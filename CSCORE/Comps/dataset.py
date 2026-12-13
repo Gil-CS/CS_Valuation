@@ -4,7 +4,8 @@ from io import StringIO
 import openpyxl
 import pandas as pd
 
-from CSCORE.Comps.comps import CompsAnalysis, Company, bv, fetchers
+from CSCORE.Comps.comps import CompsAnalysis, Company, bv
+from CSCORE.Comps.tax_rates import corporate_tax_rates_as_of, country_code
 
 
 PROFILE_FIELDS = (
@@ -44,16 +45,14 @@ class CompsDataset:
 
     def analyze(self, company, date):
         metadata = self.metadata.copy()
-        rates = fetchers.get_tax_rates_from_CSDB(
-            country_codes=metadata["Country"].dropna().tolist(), years=min(date.year, 2023),
-        ).set_index("code")["tax_rate"] / 100
-        metadata["Tax"] = metadata["Country"].map(rates)
+        rates = corporate_tax_rates_as_of(date)
+        metadata["Tax"] = metadata["Country"].map(country_code).map(rates)
         peers = []
         for profile in self.profiles:
             ticker = profile["symbol"]
             peers.append(Company(
                 **profile, analysis_date=date, leverage=metadata["Leverage"].fillna(0).at[ticker],
-                country=metadata["Country"].fillna("").at[ticker], tax_rate=metadata["Tax"].fillna(0).at[ticker],
+                country=metadata["Country"].fillna("").at[ticker], tax_rate=metadata["Tax"].at[ticker],
                 prices_df=bv.get_comps_prices_data_indexed_by_date(
                     self.dates[ticker], self.prices[ticker], self.benchmarks[ticker],
                 ),

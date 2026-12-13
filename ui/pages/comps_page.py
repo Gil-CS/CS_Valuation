@@ -12,6 +12,8 @@ from PySide6.QtCore import Qt, Signal, QThread, QSignalBlocker, QRectF, QSize, Q
 from PySide6.QtGui import QColor, QPainter, QPixmap, QImage
 from ui.engagement import EngagementDetails
 from CSCORE.Comps.dataset import CompsDataset
+from CSCORE.Comps.statement_sections import split_income_statement
+from ui.pages.ratio_dashboard import RatioDashboard
 
 
 class PeerValueBar(QWidget):
@@ -114,6 +116,10 @@ TRANSLATIONS = {
         "leverage": "Leverage",
         "balance_sheet": "Balance Sheet",
         "income_statement": "Income Statement",
+        "margins": "Margins",
+        "cost_ratios": "Costs to Revenue Ratios",
+        "working_capital": "Working Capital",
+        "multiples": "Multiples",
         "hist_chart_title": "Returns and historical estimates",
         "financial_statements": "Financial statements",
         "no_statement": "No statement data available.",
@@ -161,6 +167,10 @@ TRANSLATIONS = {
         "leverage": "מינוף",
         "balance_sheet": "מאזן",
         "income_statement": "דוח רווח והפסד",
+        "margins": "שיעורי רווחיות",
+        "cost_ratios": "יחסי עלויות להכנסות",
+        "working_capital": "הון חוזר",
+        "multiples": "מכפילים",
         "hist_chart_title": "תשואות ואומדנים היסטוריים",
         "financial_statements": "דוחות כספיים",
         "no_statement": "אין נתונים זמינים לדוח זה.",
@@ -450,7 +460,7 @@ class CompsAnalysisPage(QWidget):
         self.worker.error.connect(self.on_analysis_error)
         self.worker.start()
 
-    def on_analysis_success(self, comps_obj, statistic="vol", previews=None, tab=0):
+    def on_analysis_success(self, comps_obj, statistic="vol", previews=None, tab=0, ratio_state=None):
         self.chart_previews = {} if previews is None else previews
         self.comps_analysis_object = comps_obj
         self.selected_stat = statistic
@@ -465,7 +475,7 @@ class CompsAnalysisPage(QWidget):
         self.btn_download.setEnabled(True)
         self.btn_save_json.setEnabled(True)
         self.status_lbl.setVisible(False)
-        self.render_all_tabs(tab)
+        self.render_all_tabs(tab, ratio_state=ratio_state or {})
         self.results_scroll.setVisible(True)
 
     def on_analysis_error(self, err_msg):
@@ -480,11 +490,13 @@ class CompsAnalysisPage(QWidget):
         self.status_lbl.setVisible(True)
         self.results_scroll.setVisible(False)
 
-    def render_all_tabs(self, tab=None):
+    def render_all_tabs(self, tab=None, ratio_state=None):
         if not self.comps_analysis_object:
             return
 
         current_index = max(0, self.results_tabs.currentIndex() if tab is None else tab)
+        if ratio_state is None and getattr(self, "ratio_dashboard", None) is not None:
+            ratio_state = self.ratio_dashboard.snapshot()
         with QSignalBlocker(self.results_tabs):
             while self.results_tabs.count():
                 old_tab = self.results_tabs.widget(0)
@@ -494,16 +506,28 @@ class CompsAnalysisPage(QWidget):
             comps_tab = QWidget()
             self.render_comps_tab(comps_tab)
             self.results_tabs.addTab(comps_tab, "Dashboard" if self.language == "English" else "לוח תוצאות")
+            self.ratio_dashboard = RatioDashboard(self.comps_analysis_object, ratio_state)
+            self.results_tabs.addTab(self.ratio_dashboard, "Ratios & Multiples")
             for company in self.comps_analysis_object.Comps_list:
                 self.results_tabs.addTab(QWidget(), str(company.Symbol))
             self.results_tabs.setCurrentIndex(min(current_index, self.results_tabs.count() - 1))
         self.load_company_tab(self.results_tabs.currentIndex())
 
     def load_company_tab(self, index):
-        if index > 0:
+        if index > 1:
             tab = self.results_tabs.widget(index)
+            chart_settings = (self.selected_stat, self.param_outliers[self.selected_stat])
+            if tab.layout() is not None and tab.chart_settings != chart_settings:
+                label = self.results_tabs.tabText(index)
+                with QSignalBlocker(self.results_tabs):
+                    self.results_tabs.removeTab(index)
+                    tab.deleteLater()
+                    tab = QWidget()
+                    self.results_tabs.insertTab(index, tab, label)
+                    self.results_tabs.setCurrentIndex(index)
             if tab.layout() is None:
-                self.render_company_details_tab(tab, self.comps_analysis_object.Comps_list[index - 1])
+                self.render_company_details_tab(tab, self.comps_analysis_object.Comps_list[index - 2])
+                tab.chart_settings = chart_settings
 
     # Helper function to populate read-only QTableWidget with Pandas DataFrame
     def populate_table_widget(self, table_widget, df, hide_index=False):
@@ -885,7 +909,11 @@ class CompsAnalysisPage(QWidget):
         statements_heading.setObjectName("SectionHeader")
         right.addWidget(statements_heading)
         statements = QTabWidget()
-        for label, data in ((t["balance_sheet"], company.Balance_sheet), (t["income_statement"], company.Income_statement)):
+        statements.setUsesScrollButtons(True)
+        sections = split_income_statement(company.Income_statement)
+        sections["balance_sheet"] = company.Balance_sheet
+        for key in ("balance_sheet", "income_statement", "margins", "cost_ratios", "working_capital", "multiples"):
+            label, data = t[key], sections.get(key)
             if data is None or data.empty:
                 empty = QLabel(t["no_statement"])
                 empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -905,7 +933,7 @@ class CompsAnalysisPage(QWidget):
 
         stat_obj = company.Historical_volatility if self.selected_stat == "vol" else company.Historical_beta
         outliers = self.param_outliers[self.selected_stat]
-        preview_key = (str(company.Symbol), self.selected_stat, outliers)
+        preview_key = (str(company.Symbol), self.selected_stat, outliers, "filter-title-v2")
         preview_store = self.chart_previews
         preview = preview_store.get(preview_key)
         if preview:

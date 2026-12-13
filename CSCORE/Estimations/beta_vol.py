@@ -8,6 +8,8 @@ from typing import List, Dict, Literal
 import statsmodels.api as sm
 from statsmodels.stats.outliers_influence import OLSInfluence
 
+HISTORICAL_STATISTICS_VERSION = 2
+
 #######################################################################
 # Function - get_comps_prices_data_indexed_by_date
 #######################################################################
@@ -105,13 +107,14 @@ def get_frequency_data(price_df: pd.DataFrame, frequency: str, include_market: b
         price_df.reset_index(inplace=True)
 
     dates = price_df.Date.dt
-    price_df["year"] = dates.isocalendar().year.values
+    price_df["year"] = dates.year if frequency == "Monthly" else dates.isocalendar().year.values
     price_df["month"] = dates.month
     price_df["week"] = dates.isocalendar().week.values
     price_df["day_of_week"] = dates.day_name()
     
     # get the price data
     if frequency == "Monthly":
+        price_df = price_df.sort_values("Date", kind="stable")
         if include_market:
             price = price_df.groupby(["year", "month"]).last()[["Date", "Price", "Market"]]     
         else:
@@ -568,6 +571,8 @@ def unlever_beta(
     """
     Unlevers the beta
     """
+    if leverage == 0:
+        return beta
     return beta/(1 + (1 - tax_rate)*leverage/(1-leverage))
 
 ########################################################

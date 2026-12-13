@@ -19,16 +19,14 @@ import io
 import openpyxl
 
 from CSCORE.Charts import charts as chrt
+from CSCORE.Comps.tax_rates import corporate_tax_rates_as_of, country_code
 from CSCORE.Estimations import beta_vol as bv
-from CSCORE.Data.API import fetchers as fetchers
 from CSCORE.Outputs import excel as csxl
 
 
 ##############################################################################
 # Constants
 ##############################################################################
-
-COUNTRIES_MAP = fetchers.get_tax_rates_from_CSDB()[["country", "code"]].drop_duplicates()
 
 INDEXES = pd.DataFrame(
     {
@@ -195,7 +193,13 @@ class HistoricalStatistic:
         Returns:
             pd.DataFrame: The historical statistic.
         """
-        outliers = [3, 2.5, 2, 1.5, 0]
+        outlier_thresholds = {
+            "No Outliers": None,
+            "3 Std Dev Outliers": 3,
+            "2.5 Std Dev Outliers": 2.5,
+            "2 Std Dev Outliers": 2,
+            "1.5 Std Dev Outliers": 1.5,
+        }
         if not isinstance(self.Prices_df, pd.DataFrame) or self.Prices_df.empty:
             return pd.DataFrame()
 
@@ -212,13 +216,7 @@ class HistoricalStatistic:
         ]
 
         stat_df = pd.DataFrame(
-            columns=[
-                "No Outliers",
-                "3 Std Dev Outliers",
-                "2.5 Std Dev Outliers",
-                "2 Std Dev Outliers",
-                "1.5 Std Dev Outliers",
-            ],
+            columns=list(outlier_thresholds),
             index=pd.MultiIndex.from_product(
                 [
                     period_list,
@@ -235,7 +233,7 @@ class HistoricalStatistic:
         )
         frequencies_dfs = [self.Prices_df, weekly_prices_df, monthly_prices_df]
 
-        for outlier, outlier_col in zip(outliers, stat_df.columns):
+        for outlier_col, threshold in outlier_thresholds.items():
             if self.Statistic == "vol":
                 for frequency, prices_df in zip(["Daily", "Weekly", "Monthly"], frequencies_dfs):
                     for period in period_list:
@@ -248,8 +246,8 @@ class HistoricalStatistic:
                             price_df=prices_df,
                             frequency=frequency,
                             period=float(period.split(" ")[0]),
-                            remove_outliers=(outlier != 0),
-                            n_std=outlier if outlier != 0 else None,
+                            remove_outliers=threshold is not None,
+                            n_std=threshold,
                             drop_until_convergence=self.Drop_until_convergence,
                             return_n_outliers=False,
                             return_std_before_outliers_removal=False,
@@ -270,8 +268,8 @@ class HistoricalStatistic:
                             price_df=prices_df,
                             frequency=frequency,
                             period=float(period.split(" ")[0]),
-                            remove_outliers=(outlier != 0),
-                            n_beta=outlier if outlier != 0 else None,
+                            remove_outliers=threshold is not None,
+                            n_beta=threshold,
                             drop_until_convergence=self.Drop_until_convergence,
                             return_n_outliers=False,
                             return_beta_before_outliers_removal=False,
@@ -856,14 +854,15 @@ class CompsStatistic:
 
         # Get the figure dictionary
         sheet_name = "Volatility" if self.Statistic == "vol" else "Beta"
-        figure_dict = {
-            sheet_name: self.plot_flag_comps_chart(
+        column = f"Unlevered {sheet_name}" if self.Unlevered else sheet_name
+        figure_dict = {}
+        if self.Stat_df[column].notna().any():
+            figure_dict[sheet_name] = self.plot_flag_comps_chart(
                 height=7,
                 res_increase=1.5,
                 return_buffer=True,
                 format_str="{:.2%}" if self.Statistic == "vol" else "{:.2f}",
-            ),
-        }
+            )
 
         # Export the dataframe to an excel file
         return csxl.write_CS_excel(
@@ -980,12 +979,8 @@ class CompsAnalysis:
             )
             file_time = time.time()
 
-            # self.Meta_df['Tax'] = self.Meta_df['Country'].map(TAX_RATES['Tax']).astype(float)
-            self.Meta_df["Tax"] = self.Meta_df.Country.map(
-                fetchers.get_tax_rates_from_CSDB(
-                    country_codes=self.Meta_df["Country"].tolist(), years=min(self.Analysis_date.year, 2023)
-                ).set_index("code")["tax_rate"] / 100
-            )
+            rates = corporate_tax_rates_as_of(self.Analysis_date)
+            self.Meta_df["Tax"] = self.Meta_df.Country.map(country_code).map(rates)
             self.Meta_df = self.Meta_df.set_index("Ticker").rename_axis(index="Ticker")
             self.Workbook = openpyxl.load_workbook(comps_file, data_only=True)
 
@@ -994,7 +989,7 @@ class CompsAnalysis:
                 Company(
                     analysis_date=self.Analysis_date,
                     leverage=self.Meta_df.Leverage.fillna(0)[sheet_name],
-                    tax_rate=self.Meta_df.Tax.fillna(0)[sheet_name],
+                    tax_rate=self.Meta_df.Tax[sheet_name],
                     country=self.Meta_df.Country.fillna("")[sheet_name],
                     company_ws=self.Workbook[sheet_name],
                     prices_df=bv.get_comps_prices_data_indexed_by_date(
@@ -1096,6 +1091,7 @@ class CompsAnalysis:
         Market_meta_df = pd.DataFrame()
 
         # Loop through the tickers and get the data
+        rates = corporate_tax_rates_as_of(self.Analysis_date)
         for ticker in tickers_list:
 
             # Get the ticker object
@@ -1106,11 +1102,11 @@ class CompsAnalysis:
             Name = ticker_obj.history_metadata["shortName"]
             Net_debt = ticker_obj.info["totalDebt"]
             Leverage = Net_debt / EV
-            Country = COUNTRIES_MAP.code[COUNTRIES_MAP.country == ticker_obj.info["country"]].values[0]
+            Country = country_code(ticker_obj.info.get("country")) or ""
             Exchange = ticker_obj.history_metadata["fullExchangeName"]
             Index = INDEXES.loc[INDEXES["Exchange"] == Exchange, "Name"].values[0]
             Index_ticker = INDEXES.loc[INDEXES["Exchange"] == Exchange, "Ticker"].values[0]
-            Tax = fetchers.get_tax_rates_from_CSDB(countries=ticker_obj.info["country"])["tax_rate"].values[0] / 100
+            Tax = rates.get(Country, np.nan)
 
             # Set additional attributes for Company object
             Industry = ticker_obj.info.get("industry", None)
@@ -1329,6 +1325,7 @@ class CompsAnalysis:
             "comps_list": comps_list_data
         }
         if include_workspace_state:
+            data["statistics_version"] = bv.HISTORICAL_STATISTICS_VERSION
             data["peer_inclusion"] = {
                 key: {str(ticker): bool(value) for ticker, value in stat.Meta_df.Comperable.items()}
                 for key, stat in (("vol", self.Comps_volatility), ("beta", self.Comps_beta))
@@ -1395,7 +1392,10 @@ class CompsAnalysis:
                 prices_df=comp_prices,
                 cached_statistics={
                     key: pd.read_json(StringIO(frame), orient="split", dtype=False).set_index(["Period", "Frequency"])
-                    for key, frame in comp_data.get("statistics", {}).items()
+                    for key, frame in (
+                        comp_data.get("statistics", {})
+                        if data.get("statistics_version") == bv.HISTORICAL_STATISTICS_VERSION else {}
+                    ).items()
                 },
             )
             comps_list.append(comp)

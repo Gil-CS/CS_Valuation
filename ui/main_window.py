@@ -8,6 +8,7 @@ from ui.pages.home_page import HomePage
 from ui.pages.search_page import SearchPage
 from ui.pages.market_page import MarketSearchPage
 from ui.pages.comps_page import CompsAnalysisPage
+from ui.pages.rbic_page import RBICPage
 
 class MainWindow(QMainWindow):
     def __init__(self, parent=None):
@@ -79,6 +80,12 @@ class MainWindow(QMainWindow):
         self.btn_comps.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_comps.setProperty("active", "false")
         self.btn_comps.clicked.connect(lambda: self.switch_page(3))
+        self.btn_rbic = QPushButton("  Comps Lookup")
+        self.btn_rbic.setObjectName("SidebarButton")
+        self.btn_rbic.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_rbic.setProperty("active", "false")
+        self.btn_rbic.clicked.connect(lambda: self.switch_page(4))
+        sidebar_layout.addWidget(self.btn_rbic)
         sidebar_layout.addWidget(self.btn_comps)
 
         main_layout.addWidget(self.sidebar)
@@ -92,6 +99,8 @@ class MainWindow(QMainWindow):
         self.search_page = SearchPage()
         self.market_page = MarketSearchPage()
         self.comps_page = CompsAnalysisPage()
+        self.rbic_page = RBICPage()
+        self.rbic_page.match_requested.connect(self.suggest_rbic_match)
         self.comps_page.engagement = self.engagement
         self.comps_page.valuation_date_requested.connect(lambda: self.edit_engagement(focus_date=True))
 
@@ -104,6 +113,7 @@ class MainWindow(QMainWindow):
         self.content_stack.addWidget(self.search_page)
         self.content_stack.addWidget(self.market_page)
         self.content_stack.addWidget(self.comps_page)
+        self.content_stack.addWidget(self.rbic_page)
 
         # Right Container with Top Bar and Content Stack
         right_container = QWidget()
@@ -172,10 +182,13 @@ class MainWindow(QMainWindow):
         )):
             search.setText(self.engagement.target_company)
 
+    def suggest_rbic_match(self):
+        self.rbic_page.request_match(self.search_page.analysis_data, self.engagement.target_company)
+
     def workspace_busy(self):
         return any(not button.isEnabled() for button in (
             self.search_page.search_btn, self.market_page.search_btn, self.comps_page.btn_run,
-        ))
+        )) or self.rbic_page.match_worker is not None
 
     def choose_workspace_save(self):
         if self.workspace_busy():
@@ -250,9 +263,10 @@ class MainWindow(QMainWindow):
         self.btn_search.setProperty("active", "true" if index == 1 else "false")
         self.btn_market.setProperty("active", "true" if index == 2 else "false")
         self.btn_comps.setProperty("active", "true" if index == 3 else "false")
+        self.btn_rbic.setProperty("active", "true" if index == 4 else "false")
         
         # Polish/unpolish to trigger styling updates
-        for btn in [self.btn_home, self.btn_search, self.btn_market, self.btn_comps]:
+        for btn in [self.btn_home, self.btn_search, self.btn_market, self.btn_comps, self.btn_rbic]:
             btn.style().unpolish(btn)
             btn.style().polish(btn)
 
